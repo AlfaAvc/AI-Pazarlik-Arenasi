@@ -325,6 +325,22 @@ class TestAchievementsAndTitles(unittest.TestCase):
             },
         )
 
+        # Makul (%8) tasarruflu, kötü sonla bitmeyen ama kalan bütçe oranı %10'un altında olan
+        # kısa bir satın alma "Poor Negotiator" yerine adil biçimde "Budget Protector" almalı
+        fair_low_remaining_win = GameState(
+            buyer_budget=2500,  # 2500 / 26500 ~= %9.4 (< %14)
+            initial_budget=26500,
+            initial_price=26000,
+            final_price=24000,
+            purchased=True,
+            ending_type=EndingType.WIN_WIN,
+            inspection_status=InspectionType.DETAILED,
+            buyer_patience=70,
+            seller_trust=60,
+            negotiation_round=3,  # < 4 olduğundan Patient Trader tetiklenmez
+        )
+        self.assertEqual(determine_title(fair_low_remaining_win, 7.69), "Budget Protector")
+
     def test_evaluate_achievements_no_purchase_badges_on_failed_runs(self) -> None:
         purchase_badge_ids = {
             "first_deal",

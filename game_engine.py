@@ -640,7 +640,11 @@ class GameEngine:
             and seller_decision.price is not None
             and not self.state.walked_away
         ):
-            deal_price = seller_decision.price
+            deal_price = (
+                min(seller_decision.price, self.state.seller_offer)
+                if self.state.seller_offer > 0
+                else seller_decision.price
+            )
             if product.seller_min_price <= deal_price <= self.state.buyer_budget:
                 self.state.purchased = True
                 self.state.final_price = deal_price

@@ -22,13 +22,16 @@
   - Başlangıç değerleri: **Alıcı Sabrı = 100**, **Satıcı Güveni = 50**, **Maksimum Tur = 10**.
   - Tüm değerler `0–100` aralığında tutulur. Normal tur geçişi satıcı güvenini otomatik artırmaz; güven yalnızca makul/düşük teklif, saygılı ikna, agresif baskı gibi somut olaylarla ve idempotent (tekrar korumalı) biçimde güncellenir.
 - **Katı Öncelik Sıralı 7 Oyun Sonu (`endings.py`)**
-  1. **Perfect Bargain:** Kusursuz üründe hedef fiyatta veya altında anlaşma.
-  2. **Win-Win:** Bütçe ve taban fiyat sınırları içinde sürdürülebilir uzlaşı.
-  3. **Impatient Purchase:** Hiç karşı teklif vermeden doğrudan kabul.
-  4. **Hidden Defect:** Tespit edilmemiş gerçek kusurlu ürünün satın alınması *(kusursuz üründe asla oluşmaz)*.
-  5. **Negotiation Crisis:** Alıcı sabrının sıfırlanmasıyla pazarlığın çökmesi.
-  6. **No Agreement:** Maksimum 10 tur sonunda uzlaşma sağlanamaması veya çekilme.
-  7. **Smart Shopping:** Kusuru tespit ederek adil indirimle satın alma ya da riskli/pahalı üründen bilinçli çekilme.
+  - **Satın alma gerçekleştiyse (`purchased = True`):**
+    1. **Hidden Defect:** Gerçek kusur var ve satın alma anında tespit edilmemişse *(kusursuz üründe asla oluşmaz)*.
+    2. **Impatient Purchase:** Alıcı hiç karşı teklif vermeden ilk/mevcut fiyatı doğrudan kabul ettiyse.
+    3. **Perfect Bargain:** Ürün kusursuz ve kapanış fiyatı hedef fiyatta veya altındaysa.
+    4. **Smart Shopping:** Tespit edilen kusur için adil indirim tavanında veya altında satın alındıysa.
+    5. **Win-Win:** Bütçe ve taban fiyat sınırları içinde uzlaşı sağlanan diğer tüm başarılı satın almalar.
+  - **Satın alma gerçekleşmediyse (`purchased = False`):**
+    1. **Negotiation Crisis:** Alıcı sabrı sıfıra (`<= 0`) düşerek görüşme çöktüyse.
+    2. **Smart Shopping (Bilinçli Çekilme):** Tespit edilen orta/yüksek seviyeli veya adil indirim üstü pahalı kusurlu üründen alıcı/oyuncu masadan çekildiyse.
+    3. **No Agreement:** Maksimum 10 tur dolduğunda uzlaşma sağlanamadıysa veya taraflardan biri çekildiyse.
 - **3 Zorluk Seviyesi (`Kolay`, `Orta`, `Zor`)**
   - Satıcı indirim esnekliği, güven kazanım/kayıp çarpanları, ikna bonusu ve alıcı sabır düşüş hızını doğrudan etkiler.
 - **Canlı Fiyat Seyri Grafiği & Oyun Sonu Koçluk Analizi**
@@ -67,7 +70,9 @@ AI_PAZARLIK_ARENASI/
 ├── price_graph.py           # Canlı Matplotlib fiyat değişim grafiği (Tk.Canvas yedekli)
 ├── achievements.py          # İstatistik tabanlı unvan ve başarım değerlendirici
 ├── analysis_engine.py       # Kural tabanlı oyun sonu performans ve strateji analiz motoru
-├── requirements.txt         # Paket bağımlılıkları
+├── baslat_windows.bat       # Windows için tek tıkla sanal ortam, paket kurulumu ve başlatıcı
+├── requirements.txt         # Çalıştırma bağımlılıkları
+├── requirements-dev.txt     # Test ve geliştirme bağımlılıkları (pytest dahil)
 ├── README.md                # Türkçe kurulum ve kullanım dokümantasyonu
 ├── ui/
 │   ├── __init__.py
@@ -93,6 +98,7 @@ AI_PAZARLIK_ARENASI/
 
 Python **3.10+** (önerilen **3.12**) gereklidir.
 
+### Çalıştırma Bağımlılıkları
 ```bash
 cd AI_PAZARLIK_ARENASI
 python3 -m venv .venv
@@ -104,9 +110,15 @@ pip install -r requirements.txt
 - `customtkinter>=5.2.2`
 - `matplotlib>=3.8.0`
 - `Pillow>=10.0.0`
-- `pytest>=8.0.0`
 
-*(Not: `customtkinter` veya `matplotlib` paketlerinin kurulamadığı kısıtlı çevrimdışı ortamlarda da uygulama gömülü karanlık Tkinter/Canvas uyumluluk katmanı sayesinde çalışmaya devam eder.)*
+### Test ve Geliştirme Bağımlılıkları (`pytest` dahil)
+```bash
+pip install -r requirements-dev.txt
+```
+
+### Windows Tek Tıkla Başlatma ve Uyumluluk Notu
+- Windows kullanıcıları `baslat_windows.bat` dosyasına çift tıklayarak `.venv` oluşturma, `requirements.txt` paketlerini kurma ve arayüzü başlatma adımlarını otomatik çalıştırabilir. `baslat_windows.bat` tüm paketlerin kurulumunu zorunlu tutar; kurulum başarısız olursa hata mesajıyla durur.
+- `customtkinter` veya `matplotlib` paketlerinin kurulamadığı çevrimdışı ortamlarda ise `tkinter` ve `Pillow` mevcutsa `python3 main.py` ile doğrudan çalıştırıldığında gömülü karanlık Tkinter / `tk.Canvas` uyumluluk katmanı devreye girer.
 
 ---
 

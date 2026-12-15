@@ -369,6 +369,85 @@ class TestGameEngine(unittest.TestCase):
         )
         self.assertEqual(after, snapshot)
 
+    def test_final_price_never_exceeds_seller_offer_when_buyer_offers_higher(self) -> None:
+        from unittest.mock import patch
+        from models import AgentDecision
+
+        # Senaryo 1: Seller ACCEPT döndürse bile final_price güncel seller_offer'ı (22.000) aşmaz
+        engine_accept = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.PROFESSIONAL,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            forced_defect=None,
+        )
+        engine_accept.state.seller_offer = 22000
+        engine_accept.state.current_price = 22000
+
+        high_buyer = AgentDecision(
+            agent="buyer",
+            action=AgentAction.COUNTER_OFFER,
+            price=23500,
+            strategy="balanced",
+            reason="Test yüksek alıcı teklifi",
+            message="23.500 TL teklif ediyorum.",
+        )
+        seller_accept = AgentDecision(
+            agent="seller",
+            action=AgentAction.ACCEPT,
+            price=23500,
+            strategy="professional",
+            reason="Test satıcı kabulü",
+            message="Kabul ediyorum.",
+        )
+        with (
+            patch.object(engine_accept.buyer_agent, "decide", return_value=high_buyer),
+            patch.object(engine_accept.seller_agent, "decide", return_value=seller_accept),
+        ):
+            engine_accept.step_round()
+
+        self.assertTrue(engine_accept.state.purchased)
+        self.assertEqual(engine_accept.state.final_price, 22000)
+        assert engine_accept.state.product is not None
+        self.assertGreaterEqual(
+            engine_accept.state.final_price,  # type: ignore[arg-type]
+            engine_accept.state.product.seller_min_price,
+        )
+        self.assertLessEqual(
+            engine_accept.state.final_price,  # type: ignore[arg-type]
+            engine_accept.state.initial_budget,
+        )
+
+        # Senaryo 2: Seller COUNTER_OFFER ile alıcı teklifinin altına inerse (21.000 < 23.500)
+        # check_convergence orta nokta (22.250) değil satıcı teklifini (21.000) seçer
+        engine_conv = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.PROFESSIONAL,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            forced_defect=None,
+        )
+        seller_counter = AgentDecision(
+            agent="seller",
+            action=AgentAction.COUNTER_OFFER,
+            price=21000,
+            strategy="professional",
+            reason="Test satıcı karşı teklifi",
+            message="21.000 TL olabilir.",
+        )
+        with (
+            patch.object(engine_conv.buyer_agent, "decide", return_value=high_buyer),
+            patch.object(engine_conv.seller_agent, "decide", return_value=seller_counter),
+        ):
+            engine_conv.step_round()
+
+        self.assertTrue(engine_conv.state.purchased)
+        self.assertEqual(engine_conv.state.final_price, 21000)
+
 
 if __name__ == "__main__":
     unittest.main()

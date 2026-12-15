@@ -16,6 +16,11 @@ from models import (
 def determine_title(state: GameState, savings_pct: float) -> str:
     """Gerçek GameState istatistiklerinden 6 ünvandan en uygun olanını seçer."""
     ending_type = state.ending_type
+    remaining_ratio = (
+        state.buyer_budget / state.initial_budget
+        if state.initial_budget > 0
+        else 0.0
+    )
 
     if ending_type in (EndingType.HIDDEN_DEFECT, EndingType.IMPATIENT_PURCHASE) or (
         state.purchased
@@ -43,11 +48,7 @@ def determine_title(state: GameState, savings_pct: float) -> str:
     ):
         return "Smart Buyer"
 
-    if (
-        state.purchased
-        and state.initial_budget > 0
-        and ((state.buyer_budget / state.initial_budget) >= 0.14 or savings_pct >= 12.0)
-    ):
+    if state.purchased and (remaining_ratio >= 0.14 or savings_pct >= 12.0):
         return "Budget Protector"
 
     if (
@@ -57,10 +58,15 @@ def determine_title(state: GameState, savings_pct: float) -> str:
     ):
         return "Patient Trader"
 
-    if (
-        state.purchased
-        and state.initial_budget > 0
-        and (state.buyer_budget / state.initial_budget) >= 0.10
+    # Satın alma gerçekleşmiş ve kötü bir sonla (gizli kusur, sabırsız alım, kriz
+    # veya anlaşmasızlık) bitmemişse oyuncu >= %5 tasarrufla bütçe sınırında
+    # makul bir uzlaşma sağlamıştır; olumsuz "Poor Negotiator" yerine
+    # "Budget Protector" varsayılan ünvanı atanır.
+    if state.purchased and ending_type not in (
+        EndingType.HIDDEN_DEFECT,
+        EndingType.IMPATIENT_PURCHASE,
+        EndingType.NEGOTIATION_CRISIS,
+        EndingType.NO_AGREEMENT,
     ):
         return "Budget Protector"
 

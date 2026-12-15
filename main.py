@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from typing import Optional
 
@@ -18,6 +19,8 @@ from models import (
     TurnRecord,
 )
 from product_data import get_product_catalog
+
+logger = logging.getLogger(__name__)
 
 
 def _format_tl(amount: Optional[int]) -> str:
@@ -55,7 +58,7 @@ def _print_turn(turn: TurnRecord, state: GameState) -> None:
         f"Satıcı Teklifi: {_format_tl(turn.seller_offer)} | "
         f"Sabır: {turn.buyer_patience_after}/100 | "
         f"Güven: {turn.seller_trust_after}/100 | "
-        f"Kalan Bütçe: {_format_tl(state.buyer_budget)}"
+        f"Güncel Bütçe: {_format_tl(state.buyer_budget)}"
     )
 
 
@@ -173,7 +176,6 @@ def run_cli(
 
 def create_gui_app(seed: Optional[int] = None):
     """CustomTkinter tabanlı NegotiationArenaApp kök pencere örneğini oluşturur."""
-    from models import GameState
     from ui.components import BG_APP, ctk
     from ui.game_screen import GameScreenFrame
     from ui.main_menu import MainMenuFrame
@@ -213,11 +215,11 @@ def create_gui_app(seed: Optional[int] = None):
                 try:
                     cleanup_fn()
                 except Exception:
-                    pass
+                    logger.exception("Ekran temizleme (cleanup) sırasında hata oluştu.")
             try:
                 screen.destroy()  # type: ignore[attr-defined]
             except Exception:
-                pass
+                logger.exception("Ekran yok edilirken (destroy) hata oluştu.")
 
         def _mount_screen(self, screen: object) -> None:
             self._clear_current_screen()
@@ -297,11 +299,11 @@ def create_gui_app(seed: Optional[int] = None):
             try:
                 self.quit()
             except Exception:
-                pass
+                logger.exception("Uygulama döngüsü sonlandırılırken (quit) hata oluştu.")
             try:
                 self.destroy()
             except Exception:
-                pass
+                logger.exception("Ana pencere kapatılırken (destroy) hata oluştu.")
 
     return NegotiationArenaApp(initial_seed=seed)
 

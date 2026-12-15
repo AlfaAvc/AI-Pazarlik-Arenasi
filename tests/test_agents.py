@@ -688,12 +688,84 @@ class TestNegotiationSystem(unittest.TestCase):
     def test_check_convergence_boundaries(self) -> None:
         self.assertIsNone(self.negotiation.check_convergence(None, 22000, 19500, 26500))
         self.assertIsNone(self.negotiation.check_convergence(21000, 22000, 19500, 26500))
+        # Alıcı teklifi satıcının güncel fiyatını aşsa bile anlaşma fiyatı satıcı teklifinin üstüne çıkmaz
+        self.assertEqual(
+            self.negotiation.check_convergence(20000, 19800, 19500, 26500),
+            19800,
+        )
         self.assertEqual(
             self.negotiation.check_convergence(23000, 21000, 19500, 26500),
-            22000,
+            21000,
         )
+        # Satıcı teklifi taban fiyat altındaysa veya bütçeyi aşıyorsa uzlaşı oluşmaz
+        self.assertIsNone(self.negotiation.check_convergence(20000, 19000, 19500, 26500))
+        self.assertIsNone(self.negotiation.check_convergence(27000, 26800, 19500, 26500))
         self.assertIsNone(self.negotiation.check_convergence(23000, 21000, 25000, 24000))
-        self.assertFalse(math.isnan(float(self.negotiation.check_convergence(22000, 22000, 19500, 26500) or 0)))
+        self.assertFalse(
+            math.isnan(float(self.negotiation.check_convergence(22000, 22000, 19500, 26500) or 0))
+        )
+
+    def test_seller_accept_capped_at_current_ask_and_budget_protected(self) -> None:
+        # Durum A: Alıcı satıcının istediği 19.800 TL'den yüksek (20.000 TL) teklif verirse
+        # ACCEPT fiyatı 19.800 TL ile sınırlandırılmalıdır.
+        state = _make_game_state(
+            budget=26500,
+            seller_offer=19800,
+            buyer_offer=20000,
+            seller_min_price=19500,
+        )
+        high_buyer_decision = AgentDecision(
+            agent="buyer",
+            action=AgentAction.COUNTER_OFFER,
+            price=20000,
+            strategy="balanced",
+            reason="Yüksek teklif",
+            message="20.000 TL veriyorum",
+        )
+        seller_accept_high = AgentDecision(
+            agent="seller",
+            action=AgentAction.ACCEPT,
+            price=20000,
+            strategy="cunning",
+            reason="Alıcı teklifi kabul",
+            message="Kabul",
+        )
+        safe, corrected = self.negotiation.validate_seller_decision(
+            seller_accept_high, state, high_buyer_decision
+        )
+        self.assertTrue(corrected)
+        self.assertEqual(safe.action, AgentAction.ACCEPT)
+        self.assertEqual(safe.price, 19800)
+
+        # Durum B: min(buyer_price, current_ask) alıcı bütçesini aşıyorsa ACCEPT engellenir
+        over_budget_state = _make_game_state(
+            budget=22000,
+            seller_offer=24000,
+            buyer_offer=25000,
+            seller_min_price=19500,
+        )
+        over_buyer_decision = AgentDecision(
+            agent="buyer",
+            action=AgentAction.COUNTER_OFFER,
+            price=25000,
+            strategy="balanced",
+            reason="Bütçe aşan hatalı teklif",
+            message="25.000 TL",
+        )
+        seller_accept_over = AgentDecision(
+            agent="seller",
+            action=AgentAction.ACCEPT,
+            price=24000,
+            strategy="professional",
+            reason="Kabul",
+            message="Kabul",
+        )
+        safe_over, corrected_over = self.negotiation.validate_seller_decision(
+            seller_accept_over, over_budget_state, over_buyer_decision
+        )
+        self.assertTrue(corrected_over)
+        self.assertEqual(safe_over.action, AgentAction.COUNTER_OFFER)
+        self.assertEqual(safe_over.price, 24000)
 
 
 if __name__ == "__main__":

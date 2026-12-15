@@ -241,6 +241,7 @@ class NegotiationSystem:
                 final_price = parsed_price
 
         elif action == AgentAction.ACCEPT:
+            budget = max(0, int(state.buyer_budget))
             buyer_price: Optional[int] = None
             if buyer_decision.action not in (AgentAction.WALK_AWAY, AgentAction.REJECT):
                 if (
@@ -274,9 +275,26 @@ class NegotiationSystem:
                     f"olduğu için güvenli karşı teklife çevrildi]"
                 ).strip()
             else:
-                final_price = buyer_price
-                if parsed_price is not None and parsed_price != buyer_price:
+                agreed_price = min(buyer_price, current_ask)
+                if agreed_price > budget:
+                    action = AgentAction.COUNTER_OFFER
+                    final_price = current_ask
                     was_corrected = True
+                    reason = (
+                        f"{reason} [Anlaşma fiyatı alıcı bütçesini ({budget} TL) aştığı "
+                        f"için güvenli karşı teklife çevrildi]"
+                    ).strip()
+                else:
+                    final_price = agreed_price
+                    if buyer_price > current_ask:
+                        reason = (
+                            f"{reason} [Anlaşma fiyatı satıcının güncel teklifi "
+                            f"({current_ask} TL) ile sınırlandı]"
+                        ).strip()
+                        if parsed_price is None or parsed_price != agreed_price:
+                            was_corrected = True
+                    elif parsed_price is not None and parsed_price != agreed_price:
+                        was_corrected = True
 
         else:
             # COUNTER_OFFER
@@ -321,8 +339,7 @@ class NegotiationSystem:
         if min_price > max_budget:
             return None
 
-        low = max(seller_offer, min_price)
-        high = min(buyer_offer, max_budget)
-        if low > high:
+        deal_price = min(buyer_offer, seller_offer)
+        if deal_price < min_price or deal_price > max_budget:
             return None
-        return (low + high) // 2
+        return deal_price

@@ -17,7 +17,7 @@ goto python_found
 
 :no_python
 echo [HATA] Python 3 bulunamadi!
-echo Lutfen https://www.python.org/downloads/ adresinden Python 3.12+ indirip
+echo Lutfen https://www.python.org/downloads/ adresinden Python 3.10+ indirip
 echo kurulumda "Add Python to PATH" secenegini isaretleyin.
 pause
 exit /b 1
