@@ -67,6 +67,7 @@ class GameEngine:
         seed: Optional[int] = None,
         forced_defect: Any = _UNSET,
         defect_probability: float = 0.65,
+        require_purchase_confirmation: bool = False,
     ) -> None:
         self._default_product_id = product_id
         self._default_difficulty = difficulty
@@ -76,6 +77,8 @@ class GameEngine:
         self._default_seed = seed
         self._default_forced_defect = forced_defect
         self._default_defect_probability = defect_probability
+        self._default_require_purchase_confirmation = require_purchase_confirmation
+        self._require_purchase_confirmation = require_purchase_confirmation
 
         self.scoring_system = ScoringSystem()
         self.ending_manager = EndingManager()
@@ -98,6 +101,7 @@ class GameEngine:
         seed: Optional[int] = None,
         forced_defect: Any = _UNSET,
         defect_probability: Optional[float] = None,
+        require_purchase_confirmation: Optional[bool] = None,
     ) -> GameState:
         """Oyunu tüm geçmiş verilerden arındırarak sıfırdan başlatır."""
         resolved_product_id = (
@@ -131,6 +135,11 @@ class GameEngine:
             defect_probability
             if defect_probability is not None
             else self._default_defect_probability
+        )
+        self._require_purchase_confirmation = (
+            require_purchase_confirmation
+            if require_purchase_confirmation is not None
+            else self._default_require_purchase_confirmation
         )
 
         if resolved_personality is None:
@@ -451,7 +460,7 @@ class GameEngine:
         intervention: Optional[PlayerIntervention] = None,
     ) -> Optional[TurnRecord]:
         """Tek bir pazarlık turunu yürütür ve TurnRecord döndürür."""
-        if self.state.game_over:
+        if self.state.game_over or self.state.awaiting_purchase_decision:
             return None
 
         if intervention is None and self.state.pending_intervention is not None:
@@ -646,12 +655,22 @@ class GameEngine:
                 else seller_decision.price
             )
             if product.seller_min_price <= deal_price <= self.state.buyer_budget:
-                self.state.purchased = True
-                self.state.final_price = deal_price
-                self.state.current_price = deal_price
-                self.state.seller_offer = deal_price
-                self.state.buyer_budget = max(0, self.state.buyer_budget - deal_price)
-                self.state.consecutive_rejections = 0
+                if (
+                    self._require_purchase_confirmation
+                    and intervention != PlayerIntervention.ACCEPT_CURRENT
+                ):
+                    self.state.awaiting_purchase_decision = True
+                    self.state.pending_purchase_price = deal_price
+                    self.state.current_price = deal_price
+                    self.state.seller_offer = deal_price
+                    self.state.consecutive_rejections = 0
+                else:
+                    self.state.purchased = True
+                    self.state.final_price = deal_price
+                    self.state.current_price = deal_price
+                    self.state.seller_offer = deal_price
+                    self.state.buyer_budget = max(0, self.state.buyer_budget - deal_price)
+                    self.state.consecutive_rejections = 0
             else:
                 self.state.consecutive_rejections += 1
 
@@ -687,11 +706,20 @@ class GameEngine:
                     self.state.buyer_budget,
                 )
                 if conv is not None:
-                    self.state.purchased = True
-                    self.state.final_price = conv
-                    self.state.current_price = conv
-                    self.state.seller_offer = conv
-                    self.state.buyer_budget = max(0, self.state.buyer_budget - conv)
+                    if (
+                        self._require_purchase_confirmation
+                        and intervention != PlayerIntervention.ACCEPT_CURRENT
+                    ):
+                        self.state.awaiting_purchase_decision = True
+                        self.state.pending_purchase_price = conv
+                        self.state.current_price = conv
+                        self.state.seller_offer = conv
+                    else:
+                        self.state.purchased = True
+                        self.state.final_price = conv
+                        self.state.current_price = conv
+                        self.state.seller_offer = conv
+                        self.state.buyer_budget = max(0, self.state.buyer_budget - conv)
 
         elif seller_decision.action == AgentAction.REJECT:
             self.state.consecutive_rejections += 1
@@ -725,9 +753,42 @@ class GameEngine:
             )
         )
 
-        ending = self.ending_manager.evaluate(self.state)
-        if ending is not None:
-            self._finalize_ending(ending, next_round)
+        if (
+            self._require_purchase_confirmation
+            and not self.state.purchased
+            and not self.state.awaiting_purchase_decision
+            and next_round >= self.state.max_rounds
+            and self.state.buyer_patience > 0
+            and not self.state.walked_away
+            and not self.state.seller_walked_away
+            and product.seller_min_price <= self.state.seller_offer <= self.state.buyer_budget
+        ):
+            self.state.awaiting_purchase_decision = True
+            self.state.pending_purchase_price = self.state.seller_offer
+
+        if (
+            self.state.awaiting_purchase_decision
+            and self.state.pending_purchase_price is not None
+        ):
+            prompt_price_text = f"{self.state.pending_purchase_price:,} TL".replace(",", ".")
+            self.state.chat_log.append(
+                ChatMessage(
+                    round_number=next_round,
+                    sender="system",
+                    sender_title="Son Karar",
+                    text=(
+                        f"Konuşma tamamlandı; masadaki son fiyat {prompt_price_text}. "
+                        "Ürünü bu fiyattan satın almak istiyor musunuz? (Ürünü Al / Ürünü Alma)"
+                    ),
+                    reason="Oyuncunun son satın alma onayı bekleniyor",
+                    price=self.state.pending_purchase_price,
+                    badge="KARAR BEKLENİYOR",
+                )
+            )
+        else:
+            ending = self.ending_manager.evaluate(self.state)
+            if ending is not None:
+                self._finalize_ending(ending, next_round)
 
         turn_record = TurnRecord(
             round_number=next_round,
@@ -742,6 +803,66 @@ class GameEngine:
         )
         self.state.turn_history.append(turn_record)
         return turn_record
+
+    def resolve_purchase_decision(self, buy: bool) -> GameState:
+        """Konuşma sonundaki son satın alma (al / alma) kararını işler."""
+        if self.state.game_over or not self.state.awaiting_purchase_decision:
+            return self.state
+
+        price = self.state.pending_purchase_price
+        self.state.awaiting_purchase_decision = False
+        self.state.pending_purchase_price = None
+        product = self.state.product
+
+        if (
+            buy
+            and price is not None
+            and product is not None
+            and product.seller_min_price <= price <= self.state.buyer_budget
+        ):
+            self.state.purchased = True
+            self.state.final_price = price
+            self.state.current_price = price
+            self.state.seller_offer = price
+            self.state.buyer_budget = max(0, self.state.buyer_budget - price)
+            if self.state.price_history:
+                last_pt = self.state.price_history[-1]
+                self.state.price_history[-1] = PricePoint(
+                    round_number=last_pt.round_number,
+                    buyer_offer=last_pt.buyer_offer,
+                    seller_offer=price,
+                    deal_price=price,
+                )
+            price_text = f"{price:,} TL".replace(",", ".")
+            self.state.chat_log.append(
+                ChatMessage(
+                    round_number=self.state.negotiation_round,
+                    sender="player",
+                    sender_title="Oyuncu",
+                    text=f"Son karar: {price_text} üzerinden ürünü satın almaya karar verdim.",
+                    reason="Oyuncu konuşma sonunda ürünü satın almayı onayladı",
+                    price=price,
+                    badge="SATIN AL",
+                )
+            )
+        else:
+            self.state.purchased = False
+            self.state.walked_away = True
+            self.state.chat_log.append(
+                ChatMessage(
+                    round_number=self.state.negotiation_round,
+                    sender="player",
+                    sender_title="Oyuncu",
+                    text="Son karar: Konuşma sonunda ürünü almamaya karar verdim.",
+                    reason="Oyuncu konuşma sonunda satın almadan vazgeçti",
+                    price=None,
+                    badge="VAZGEÇ",
+                )
+            )
+
+        ending = self.ending_manager.evaluate(self.state) or EndingType.NO_AGREEMENT
+        self._finalize_ending(ending, self.state.negotiation_round)
+        return self.state
 
     def run_auto_simulation(self, max_steps: Optional[int] = None) -> GameState:
         """Oyun sonlanana veya max_steps dolana kadar otomatik turları çalıştırır."""

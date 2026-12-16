@@ -6,6 +6,7 @@ import copy
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -14,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from game_engine import GameEngine
 from models import (
     AgentAction,
+    AgentDecision,
     BuyerStrategy,
     Difficulty,
     EndingType,
@@ -447,6 +449,115 @@ class TestGameEngine(unittest.TestCase):
 
         self.assertTrue(engine_conv.state.purchased)
         self.assertEqual(engine_conv.state.final_price, 21000)
+
+    def test_purchase_confirmation_pause_and_buy_resolves_deal(self) -> None:
+        engine = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.DETAILED,
+            seller_personality=SellerPersonality.STUBBORN,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            require_purchase_confirmation=True,
+        )
+        for _ in range(10):
+            if engine.state.awaiting_purchase_decision or engine.state.game_over:
+                break
+            engine.step_round()
+
+        self.assertTrue(engine.state.awaiting_purchase_decision)
+        self.assertFalse(engine.state.game_over)
+        self.assertFalse(engine.state.purchased)
+        pending_price = engine.state.pending_purchase_price
+        self.assertIsNotNone(pending_price)
+        assert pending_price is not None
+        self.assertIsNone(engine.step_round())
+
+        engine.resolve_purchase_decision(buy=True)
+        self.assertFalse(engine.state.awaiting_purchase_decision)
+        self.assertTrue(engine.state.purchased)
+        self.assertTrue(engine.state.game_over)
+        self.assertEqual(engine.state.final_price, pending_price)
+        self.assertEqual(
+            engine.state.buyer_budget, engine.state.initial_budget - pending_price
+        )
+        self.assertEqual(engine.state.price_history[-1].deal_price, pending_price)
+        self.assertIsNotNone(engine.state.analysis)
+
+    def test_purchase_confirmation_decline_ends_without_purchase(self) -> None:
+        engine = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.DETAILED,
+            seller_personality=SellerPersonality.STUBBORN,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            require_purchase_confirmation=True,
+        )
+        for _ in range(10):
+            if engine.state.awaiting_purchase_decision or engine.state.game_over:
+                break
+            engine.step_round()
+
+        self.assertTrue(engine.state.awaiting_purchase_decision)
+        engine.resolve_purchase_decision(buy=False)
+        self.assertFalse(engine.state.awaiting_purchase_decision)
+        self.assertFalse(engine.state.purchased)
+        self.assertTrue(engine.state.walked_away)
+        self.assertTrue(engine.state.game_over)
+        self.assertEqual(engine.state.buyer_budget, engine.state.initial_budget)
+        self.assertIn(
+            engine.state.ending_type,
+            (EndingType.SMART_SHOPPING, EndingType.NO_AGREEMENT),
+        )
+
+    def test_purchase_confirmation_at_max_rounds_without_convergence(self) -> None:
+        engine = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.PROFESSIONAL,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            forced_defect=None,
+            require_purchase_confirmation=True,
+        )
+        fixed_buyer = AgentDecision(
+            agent="buyer",
+            action=AgentAction.COUNTER_OFFER,
+            price=20000,
+            strategy="balanced",
+            reason="Sabit teklif",
+            message="20.000 TL veriyorum.",
+        )
+        def _step_seller(obs):  # type: ignore[no-untyped-def]
+            price = 26000 - (250 * obs.negotiation_round)
+            return AgentDecision(
+                agent="seller",
+                action=AgentAction.COUNTER_OFFER,
+                price=price,
+                strategy="professional",
+                reason="Kademeli küçük indirim",
+                message=f"{price} TL istiyorum.",
+            )
+
+        with (
+            patch.object(engine.buyer_agent, "decide", return_value=fixed_buyer),
+            patch.object(engine.seller_agent, "decide", side_effect=_step_seller),
+        ):
+            for _ in range(10):
+                engine.step_round()
+
+        self.assertEqual(engine.state.negotiation_round, 10)
+        self.assertGreater(engine.state.buyer_patience, 0)
+        self.assertTrue(engine.state.awaiting_purchase_decision)
+        self.assertEqual(engine.state.pending_purchase_price, 23500)
+        self.assertFalse(engine.state.game_over)
+
+        engine.resolve_purchase_decision(buy=False)
+        self.assertTrue(engine.state.game_over)
+        self.assertFalse(engine.state.purchased)
+        self.assertEqual(engine.state.ending_type, EndingType.NO_AGREEMENT)
 
 
 if __name__ == "__main__":

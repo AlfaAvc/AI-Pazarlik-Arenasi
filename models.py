@@ -460,3 +460,5 @@ class GameState:
     last_buyer_decision: Optional[AgentDecision] = None
     last_seller_decision: Optional[AgentDecision] = None
     analysis: Optional[GameAnalysis] = None
+    awaiting_purchase_decision: bool = False
+    pending_purchase_price: Optional[int] = None

@@ -490,6 +490,7 @@ class GameScreenFrame(ctk.CTkFrame):
         # Üst düğme sırası: 4 strateji/inceleme müdahalesi
         row1 = ctk.CTkFrame(bar, fg_color="transparent")
         row1.grid(row=1, column=0, sticky="ew", padx=14, pady=(2, 4))
+        self._row1 = row1
         for col in range(4):
             row1.grid_columnconfigure(col, weight=1)
 
@@ -537,6 +538,7 @@ class GameScreenFrame(ctk.CTkFrame):
         # Alt düğme sırası: Kabul Et, Çekil ve Sonraki Turu Oynat
         row2 = ctk.CTkFrame(bar, fg_color="transparent")
         row2.grid(row=2, column=0, sticky="ew", padx=14, pady=(2, 10))
+        self._row2 = row2
         for col in range(3):
             row2.grid_columnconfigure(col, weight=1)
 
@@ -574,6 +576,61 @@ class GameScreenFrame(ctk.CTkFrame):
             )
             btn.grid(row=0, column=col, sticky="ew", padx=4)
             self._action_buttons[iv] = btn
+
+        # Konuşma sonu karar paneli: Ürünü Satın Al / Ürünü Alma
+        self._decision_frame = ctk.CTkFrame(
+            bar,
+            fg_color=BG_CARD_ALT,
+            border_color=ACCENT_AMBER,
+            border_width=1,
+            corner_radius=8,
+        )
+        self._decision_frame.grid(row=3, column=0, sticky="ew", padx=14, pady=(4, 10))
+        self._decision_frame.grid_columnconfigure(0, weight=1)
+
+        self._decision_prompt_lbl = ctk.CTkLabel(
+            self._decision_frame,
+            text="",
+            font=make_font(13, "bold"),
+            text_color=TEXT_PRIMARY,
+            fg_color="transparent",
+            anchor="w",
+        )
+        self._decision_prompt_lbl.grid(
+            row=0, column=0, sticky="ew", padx=12, pady=(10, 6)
+        )
+
+        dec_btns = ctk.CTkFrame(self._decision_frame, fg_color="transparent")
+        dec_btns.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
+        dec_btns.grid_columnconfigure(0, weight=1)
+        dec_btns.grid_columnconfigure(1, weight=1)
+
+        self._buy_btn = ctk.CTkButton(
+            dec_btns,
+            text="Ürünü Satın Al",
+            font=make_font(13, "bold"),
+            fg_color=ACCENT_EMERALD_HOVER,
+            hover_color=ACCENT_EMERALD,
+            text_color=TEXT_PRIMARY,
+            corner_radius=8,
+            height=40,
+            command=lambda: self._on_purchase_decision(True),
+        )
+        self._buy_btn.grid(row=0, column=0, sticky="ew", padx=4)
+
+        self._decline_btn = ctk.CTkButton(
+            dec_btns,
+            text="Ürünü Alma (Vazgeç)",
+            font=make_font(13, "bold"),
+            fg_color=ACCENT_RED_HOVER,
+            hover_color=ACCENT_RED,
+            text_color=TEXT_PRIMARY,
+            corner_radius=8,
+            height=40,
+            command=lambda: self._on_purchase_decision(False),
+        )
+        self._decline_btn.grid(row=0, column=1, sticky="ew", padx=4)
+        self._decision_frame.grid_remove()
 
     # ------------------------------------------------------------------
     # Durum Yenileme & Grafik / Sohbet Senkronizasyonu
@@ -775,7 +832,8 @@ class GameScreenFrame(ctk.CTkFrame):
 
     def _refresh_button_states(self) -> None:
         state = self.engine.state
-        locked = self._busy or self._destroyed or state.game_over
+        awaiting = state.awaiting_purchase_decision and not state.game_over
+        locked = self._busy or self._destroyed or state.game_over or awaiting
         for iv, btn in self._action_buttons.items():
             if locked:
                 btn.configure(state="disabled")
@@ -787,8 +845,35 @@ class GameScreenFrame(ctk.CTkFrame):
             else:
                 btn.configure(state="normal")
 
+        if awaiting:
+            self._row1.grid_remove()
+            self._row2.grid_remove()
+            self._decision_frame.grid(row=3, column=0, sticky="ew", padx=14, pady=(4, 10))
+            price_text = format_tl(state.pending_purchase_price)
+            self._decision_prompt_lbl.configure(
+                text=(
+                    f"Konuşma tamamlandı! Masadaki son fiyat: {price_text} — "
+                    "Ürünü satın almak istiyor musunuz?"
+                )
+            )
+            dec_state = "disabled" if (self._busy or self._destroyed) else "normal"
+            self._buy_btn.configure(
+                text=f"Ürünü Satın Al ({price_text})",
+                state=dec_state,
+            )
+            self._decline_btn.configure(
+                text="Ürünü Alma (Vazgeç)",
+                state=dec_state,
+            )
+        else:
+            self._decision_frame.grid_remove()
+            self._row1.grid(row=1, column=0, sticky="ew", padx=14, pady=(2, 4))
+            self._row2.grid(row=2, column=0, sticky="ew", padx=14, pady=(2, 10))
+
         if state.game_over:
             self._chat_status_lbl.configure(text="Oyun Tamamlandı", text_color=ACCENT_AMBER)
+        elif awaiting:
+            self._chat_status_lbl.configure(text="Karar Bekleniyor", text_color=ACCENT_AMBER)
         elif self._busy:
             self._chat_status_lbl.configure(text="Ajanlar Düşünüyor...", text_color=ACCENT_BLUE)
         else:
@@ -824,7 +909,12 @@ class GameScreenFrame(ctk.CTkFrame):
         return job_id
 
     def _on_action_clicked(self, intervention: Optional[PlayerIntervention]) -> None:
-        if self._busy or self._destroyed or self.engine.state.game_over:
+        if (
+            self._busy
+            or self._destroyed
+            or self.engine.state.game_over
+            or self.engine.state.awaiting_purchase_decision
+        ):
             return
         self._busy = True
         self._refresh_button_states()
@@ -845,12 +935,33 @@ class GameScreenFrame(ctk.CTkFrame):
                 text="Pazarlık tamamlandı; analiz ve sonuç ekranı hazırlanıyor..."
             )
             self._schedule_after(350, self._finish_to_results)
+        elif self.engine.state.awaiting_purchase_decision:
+            self._busy = False
+            self._refresh_button_states()
+            self._action_hint_lbl.configure(
+                text="Konuşma sonunda ürünü alıp almama kararınızı verin."
+            )
         else:
             self._busy = False
             self._refresh_button_states()
             self._action_hint_lbl.configure(
                 text="Sıradaki tur için bir müdahale seçin veya doğrudan ilerleyin."
             )
+
+    def _on_purchase_decision(self, buy: bool) -> None:
+        if (
+            self._busy
+            or self._destroyed
+            or not self.engine.state.awaiting_purchase_decision
+        ):
+            return
+        self._busy = True
+        self.engine.resolve_purchase_decision(buy=buy)
+        self._refresh_all()
+        self._action_hint_lbl.configure(
+            text="Kararınız kaydedildi; analiz ve sonuç ekranı hazırlanıyor..."
+        )
+        self._schedule_after(350, self._finish_to_results)
 
     def _finish_to_results(self) -> None:
         if self._destroyed:

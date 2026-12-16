@@ -108,6 +108,7 @@ def run_cli(
         seller_personality=seller_personality,
         buyer_strategy=buyer_strategy,
         seed=seed,
+        require_purchase_confirmation=not auto,
     )
     state = engine.state
     assert state.product is not None
@@ -167,6 +168,19 @@ def run_cli(
             if turn is None:
                 break
             _print_turn(turn, state)
+            if state.awaiting_purchase_decision:
+                price_lbl = _format_tl(state.pending_purchase_price)
+                print(
+                    f"\nKonuşma tamamlandı! Masadaki son fiyat: {price_lbl}\n"
+                    f"  [1] Ürünü Satın Al ({price_lbl})\n"
+                    "  [2] Ürünü Alma (Vazgeç)"
+                )
+                try:
+                    final_choice = input("Son kararınız (1/2, varsayılan 1): ").strip() or "1"
+                except EOFError:
+                    final_choice = "2"
+                engine.resolve_purchase_decision(buy=(final_choice == "1"))
+                break
 
     analysis = engine.finalize_analysis()
     if analysis is not None:
@@ -259,6 +273,7 @@ def create_gui_app(seed: Optional[int] = None):
                 inspection_type=inspection_type,
                 buyer_strategy=buyer_strategy,
                 seed=resolved_seed,
+                require_purchase_confirmation=True,
             )
             game_screen = GameScreenFrame(
                 self,
