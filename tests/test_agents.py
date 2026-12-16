@@ -260,7 +260,7 @@ class TestBuyerAgent(unittest.TestCase):
 
         # Strateji alanları ve mesajları birbirinden farklı
         strategies_recorded = {d.strategy for d in opening_decisions.values()}
-        self.assertEqual(len(strategies_recorded), 5)
+        self.assertEqual(len(strategies_recorded), len(BuyerStrategy))
 
     def test_defect_detection_reduces_target_and_offer(self) -> None:
         agent = BuyerAgent(seed=42)
@@ -335,6 +335,70 @@ class TestBuyerAgent(unittest.TestCase):
             self.assertTrue(payload["reason"].strip())
             self.assertIsInstance(decision.message, str)
             self.assertTrue(decision.message.strip())
+
+    def test_tit_for_tat_opens_cooperatively_and_mirrors_seller_behavior(self) -> None:
+        agent = BuyerAgent(seed=42)
+
+        # Tur 1: Yapıcı açılış
+        opening = agent.decide(
+            _make_buyer_obs(
+                selected_strategy=BuyerStrategy.TIT_FOR_TAT,
+                negotiation_round=1,
+                buyer_offers_count=0,
+                buyer_offer=None,
+                seller_offer=26000,
+                current_price=26000,
+            )
+        )
+        self.assertEqual(opening.action, AgentAction.MAKE_OFFER)
+        self.assertEqual(opening.metadata.get("tft_mode"), "opening")
+        self.assertIsNotNone(opening.price)
+        self.assertLessEqual(opening.price, 26500)  # type: ignore[arg-type]
+        self.assertIn("Kısasa Kısas", opening.reason)
+
+        # Tur 2A: Satıcı cömert indirim yaptı -> cooperative + PERSUADE
+        coop_reply = agent.decide(
+            _make_buyer_obs(
+                selected_strategy=BuyerStrategy.TIT_FOR_TAT,
+                negotiation_round=2,
+                buyer_offers_count=1,
+                buyer_offer=opening.price,
+                seller_offer=24500,
+                current_price=24500,
+                last_seller_action=AgentAction.COUNTER_OFFER,
+                last_seller_concession=1500,
+                last_seller_concession_ratio=1500 / 26000.0,
+                consecutive_rejections=0,
+                seller_trust=55,
+            )
+        )
+        self.assertEqual(coop_reply.metadata.get("tft_mode"), "cooperative")
+        self.assertEqual(coop_reply.action, AgentAction.PERSUADE)
+        self.assertIsNotNone(coop_reply.price)
+        self.assertLessEqual(coop_reply.price, 26500)  # type: ignore[arg-type]
+
+        # Tur 2B: Satıcı sert reddetti -> firm + COUNTER_OFFER + kesinlikle daha düşük teklif
+        firm_reply = agent.decide(
+            _make_buyer_obs(
+                selected_strategy=BuyerStrategy.TIT_FOR_TAT,
+                negotiation_round=2,
+                buyer_offers_count=1,
+                buyer_offer=opening.price,
+                seller_offer=26000,
+                current_price=26000,
+                seller_personality=SellerPersonality.STUBBORN,
+                last_seller_action=AgentAction.REJECT,
+                last_seller_concession=0,
+                last_seller_concession_ratio=0.0,
+                consecutive_rejections=1,
+            )
+        )
+        self.assertEqual(firm_reply.metadata.get("tft_mode"), "firm")
+        self.assertEqual(firm_reply.action, AgentAction.COUNTER_OFFER)
+        self.assertIsNotNone(firm_reply.price)
+        self.assertGreater(coop_reply.price, firm_reply.price)  # type: ignore[arg-type]
+        self.assertIn("Kısasa Kısas", coop_reply.reason)
+        self.assertIn("Kısasa Kısas", firm_reply.reason)
 
 
 class TestSellerAgent(unittest.TestCase):
@@ -491,6 +555,70 @@ class TestSellerAgent(unittest.TestCase):
             decision = agent.decide(obs)
             self.assertEqual(decision.action, AgentAction.REJECT)
             self.assertEqual(decision.price, 25000)
+
+    def test_seller_interventions_hold_firm_concession_accept_walkaway(self) -> None:
+        agent = SellerAgent(seed=42)
+
+        # 1) SELLER_HOLD_FIRM: fiyatı düşürmeden korur
+        hold_dec = agent.decide(
+            _make_seller_obs(
+                current_seller_offer=25000,
+                buyer_offer=20500,
+                seller_min_price=19500,
+                seller_intervention=PlayerIntervention.SELLER_HOLD_FIRM,
+            )
+        )
+        self.assertEqual(hold_dec.action, AgentAction.REJECT)
+        self.assertEqual(hold_dec.price, 25000)
+
+        # 2) SELLER_OFFER_CONCESSION: taban fiyatı koruyarak anlamlı indirim yapar
+        conc_dec = agent.decide(
+            _make_seller_obs(
+                current_seller_offer=25000,
+                buyer_offer=19500,
+                seller_min_price=19500,
+                seller_intervention=PlayerIntervention.SELLER_OFFER_CONCESSION,
+            )
+        )
+        self.assertEqual(conc_dec.action, AgentAction.COUNTER_OFFER)
+        self.assertIsNotNone(conc_dec.price)
+        self.assertLess(conc_dec.price, 25000)  # type: ignore[arg-type]
+        self.assertGreaterEqual(conc_dec.price, 19500)  # type: ignore[arg-type]
+
+        # 3) SELLER_ACCEPT_OFFER: taban üstündeyse kabul, altındaysa ret
+        accept_ok = agent.decide(
+            _make_seller_obs(
+                current_seller_offer=25000,
+                buyer_offer=20000,
+                seller_min_price=19500,
+                seller_intervention=PlayerIntervention.SELLER_ACCEPT_OFFER,
+            )
+        )
+        self.assertEqual(accept_ok.action, AgentAction.ACCEPT)
+        self.assertEqual(accept_ok.price, 20000)
+
+        accept_low = agent.decide(
+            _make_seller_obs(
+                current_seller_offer=25000,
+                buyer_offer=18000,
+                seller_min_price=19500,
+                seller_intervention=PlayerIntervention.SELLER_ACCEPT_OFFER,
+            )
+        )
+        self.assertEqual(accept_low.action, AgentAction.REJECT)
+        self.assertEqual(accept_low.price, 25000)
+
+        # 4) SELLER_WALK_AWAY: satıştan çekilir
+        walk_dec = agent.decide(
+            _make_seller_obs(
+                current_seller_offer=25000,
+                buyer_offer=20000,
+                seller_min_price=19500,
+                seller_intervention=PlayerIntervention.SELLER_WALK_AWAY,
+            )
+        )
+        self.assertEqual(walk_dec.action, AgentAction.WALK_AWAY)
+        self.assertIsNone(walk_dec.price)
 
 
 class TestNegotiationSystem(unittest.TestCase):

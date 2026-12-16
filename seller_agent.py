@@ -11,6 +11,7 @@ from models import (
     AgentDecision,
     BuyerStrategy,
     DIFFICULTY_PROFILES,
+    PlayerIntervention,
     SellerObservation,
     SellerPersonality,
 )
@@ -90,7 +91,144 @@ class SellerAgent:
         rng = self._get_rng(obs)
         profile = DIFFICULTY_PROFILES[obs.difficulty]
         safe_current_offer = max(obs.seller_min_price, obs.current_seller_offer)
+        seller_iv = obs.seller_intervention
         is_persuading = obs.persuasion_active or obs.buyer_action == AgentAction.PERSUADE
+
+        # 0A) Oyuncu (Satıcı) müdahalesi: Satıştan Vazgeç
+        if seller_iv == PlayerIntervention.SELLER_WALK_AWAY:
+            message, reason = render_seller_dialogue(
+                AgentAction.WALK_AWAY,
+                obs.personality,
+                product_name=obs.product_name,
+                round_number=obs.negotiation_round,
+                max_rounds=obs.max_rounds,
+                price=None,
+                min_price=obs.seller_min_price,
+                buyer_offer=obs.buyer_offer,
+                current_seller_offer=obs.current_seller_offer,
+                buyer_budget=obs.buyer_budget,
+                detected_defects=obs.detected_defects,
+                seller_trust=obs.seller_trust,
+                persuasion_active=is_persuading,
+                product_condition=obs.product_condition,
+                seller_intervention=seller_iv,
+                rng=rng,
+            )
+            return AgentDecision(
+                agent="seller",
+                action=AgentAction.WALK_AWAY,
+                price=None,
+                strategy=obs.personality.value,
+                reason=reason,
+                message=message,
+                metadata={"seller_intervention": seller_iv.value},
+            )
+
+        # 0B) Oyuncu (Satıcı) müdahalesi: Alıcı Teklifini Kabul Et
+        if seller_iv == PlayerIntervention.SELLER_ACCEPT_OFFER and obs.buyer_action != AgentAction.WALK_AWAY:
+            candidate_offer = obs.buyer_offer
+            if candidate_offer is not None and candidate_offer >= obs.seller_min_price:
+                agreed_price = min(candidate_offer, safe_current_offer)
+                message, reason = render_seller_dialogue(
+                    AgentAction.ACCEPT,
+                    obs.personality,
+                    product_name=obs.product_name,
+                    round_number=obs.negotiation_round,
+                    max_rounds=obs.max_rounds,
+                    price=agreed_price,
+                    min_price=obs.seller_min_price,
+                    buyer_offer=candidate_offer,
+                    current_seller_offer=obs.current_seller_offer,
+                    buyer_budget=obs.buyer_budget,
+                    detected_defects=obs.detected_defects,
+                    seller_trust=obs.seller_trust,
+                    persuasion_active=is_persuading,
+                    product_condition=obs.product_condition,
+                    seller_intervention=seller_iv,
+                    rng=rng,
+                )
+                return AgentDecision(
+                    agent="seller",
+                    action=AgentAction.ACCEPT,
+                    price=agreed_price,
+                    strategy=obs.personality.value,
+                    reason=reason,
+                    message=message,
+                    metadata={"seller_intervention": seller_iv.value},
+                )
+
+            extra_msg = (
+                f"Alıcı teklifi taban fiyatın ({obs.seller_min_price} TL) altında olduğu için kabul edilemedi"
+                if candidate_offer is not None
+                else "Henüz kabul edilecek bir alıcı teklifi bulunmadığı için mevcut fiyat korundu"
+            )
+            message, reason = render_seller_dialogue(
+                AgentAction.REJECT,
+                obs.personality,
+                product_name=obs.product_name,
+                round_number=obs.negotiation_round,
+                max_rounds=obs.max_rounds,
+                price=safe_current_offer,
+                min_price=obs.seller_min_price,
+                buyer_offer=candidate_offer,
+                current_seller_offer=obs.current_seller_offer,
+                buyer_budget=obs.buyer_budget,
+                detected_defects=obs.detected_defects,
+                seller_trust=obs.seller_trust,
+                persuasion_active=is_persuading,
+                product_condition=obs.product_condition,
+                at_min_price=candidate_offer is not None and candidate_offer < obs.seller_min_price,
+                seller_intervention=seller_iv,
+                rng=rng,
+                extra_note=extra_msg,
+            )
+            return AgentDecision(
+                agent="seller",
+                action=AgentAction.REJECT,
+                price=safe_current_offer,
+                strategy=obs.personality.value,
+                reason=reason,
+                message=message,
+                metadata={"seller_intervention": seller_iv.value},
+            )
+
+        # 0C) Oyuncu (Satıcı) müdahalesi: Fiyatı Sert Koru
+        if (
+            seller_iv == PlayerIntervention.SELLER_HOLD_FIRM
+            and obs.buyer_action != AgentAction.WALK_AWAY
+            and not (
+                obs.buyer_offer is not None
+                and obs.buyer_offer >= safe_current_offer
+                and obs.buyer_offer >= obs.seller_min_price
+            )
+        ):
+            message, reason = render_seller_dialogue(
+                AgentAction.REJECT,
+                obs.personality,
+                product_name=obs.product_name,
+                round_number=obs.negotiation_round,
+                max_rounds=obs.max_rounds,
+                price=safe_current_offer,
+                min_price=obs.seller_min_price,
+                buyer_offer=obs.buyer_offer,
+                current_seller_offer=obs.current_seller_offer,
+                buyer_budget=obs.buyer_budget,
+                detected_defects=obs.detected_defects,
+                seller_trust=obs.seller_trust,
+                persuasion_active=is_persuading,
+                product_condition=obs.product_condition,
+                seller_intervention=seller_iv,
+                rng=rng,
+            )
+            return AgentDecision(
+                agent="seller",
+                action=AgentAction.REJECT,
+                price=safe_current_offer,
+                strategy=obs.personality.value,
+                reason=reason,
+                message=message,
+                metadata={"seller_intervention": "hold_firm"},
+            )
 
         # 1) Alıcı pazarlıktan çekildiyse mevcut satıcı teklifiyle reddet (fiyat düşürme!)
         if obs.buyer_action == AgentAction.WALK_AWAY:
@@ -111,6 +249,7 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 buyer_walked_away=True,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
             return AgentDecision(
@@ -141,6 +280,7 @@ class SellerAgent:
                     seller_trust=obs.seller_trust,
                     persuasion_active=is_persuading,
                     product_condition=obs.product_condition,
+                    seller_intervention=seller_iv,
                     rng=rng,
                 )
                 return AgentDecision(
@@ -168,6 +308,7 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 at_min_price=safe_current_offer <= obs.seller_min_price,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
             return AgentDecision(
@@ -196,6 +337,7 @@ class SellerAgent:
                 seller_trust=obs.seller_trust,
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
+                seller_intervention=seller_iv,
                 extra_note="Geçerli alıcı teklifi bulunmadığı için fiyat sabit tutuldu",
                 rng=rng,
             )
@@ -227,6 +369,7 @@ class SellerAgent:
                 seller_trust=obs.seller_trust,
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
             return AgentDecision(
@@ -238,8 +381,18 @@ class SellerAgent:
                 message=message,
             )
 
+        seller_manual_concession_or_talk = seller_iv in (
+            PlayerIntervention.SELLER_OFFER_CONCESSION,
+            PlayerIntervention.SELLER_JUSTIFY_VALUE,
+            PlayerIntervention.SELLER_DISCLOSE_DEFECT,
+        )
+
         # 5) STUBBORN kişiliği aşırı düşük teklifleri (< 0.82 * seller_min_price) doğrudan reddeder
-        if obs.personality == SellerPersonality.STUBBORN and buyer_offer < 0.82 * obs.seller_min_price:
+        if (
+            obs.personality == SellerPersonality.STUBBORN
+            and buyer_offer < 0.82 * obs.seller_min_price
+            and not seller_manual_concession_or_talk
+        ):
             message, reason = render_seller_dialogue(
                 AgentAction.REJECT,
                 obs.personality,
@@ -256,6 +409,7 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 lowball=True,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
             return AgentDecision(
@@ -287,6 +441,7 @@ class SellerAgent:
                     seller_trust=obs.seller_trust,
                     persuasion_active=is_persuading,
                     product_condition=obs.product_condition,
+                    seller_intervention=seller_iv,
                     rng=rng,
                 )
                 return AgentDecision(
@@ -314,6 +469,7 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 at_min_price=True,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
             return AgentDecision(
@@ -332,6 +488,7 @@ class SellerAgent:
             and buyer_offer < 0.62 * obs.seller_min_price
             and not is_persuading
             and not obs.detected_defects
+            and not seller_manual_concession_or_talk
         ):
             message, reason = render_seller_dialogue(
                 AgentAction.REJECT,
@@ -349,6 +506,7 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 lowball=True,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
             return AgentDecision(
@@ -417,10 +575,20 @@ class SellerAgent:
         elif obs.consecutive_rejections >= 2 and obs.seller_trust >= 45 and cunning_mode != "firm":
             rate *= 1.08
 
-        # Sınırlı rastgelelik ve güvenli oran aralığı
-        rate = max(0.03, min(0.68, rate * rng.uniform(0.95, 1.05)))
+        # Sınırlı rastgelelik, satıcı rolü müdahalesi ve güvenli oran aralığı
+        rate = rate * rng.uniform(0.95, 1.05)
+        if seller_iv == PlayerIntervention.SELLER_OFFER_CONCESSION:
+            rate = max(rate * 1.55, 0.34)
+        elif seller_iv == PlayerIntervention.SELLER_JUSTIFY_VALUE:
+            rate *= 0.60
+        elif seller_iv == PlayerIntervention.SELLER_DISCLOSE_DEFECT:
+            rate *= 1.25 if obs.detected_defects else 0.78
+        rate = max(0.03, min(0.68, rate))
 
         concession = max(1, int(round(headroom * rate)))
+        if seller_iv == PlayerIntervention.SELLER_OFFER_CONCESSION and headroom > 0:
+            min_fair_drop = max(200, int(round(obs.initial_price * 0.035)))
+            concession = max(concession, min(headroom, min_fair_drop))
         raw_counter = self._round_price(safe_current_offer - concession, obs.initial_price)
         counter_offer = max(obs.seller_min_price, min(safe_current_offer, raw_counter))
 
@@ -455,8 +623,12 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 cunning_mode=cunning_mode,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
+            meta = {"cunning_mode": cunning_mode} if cunning_mode else {}
+            if seller_iv is not None:
+                meta["seller_intervention"] = seller_iv.value
             return AgentDecision(
                 agent="seller",
                 action=AgentAction.ACCEPT,
@@ -464,7 +636,7 @@ class SellerAgent:
                 strategy=obs.personality.value,
                 reason=reason,
                 message=message,
-                metadata={"cunning_mode": cunning_mode} if cunning_mode else {},
+                metadata=meta,
             )
 
         # Sert değişmez koruması: taban fiyatın altı yasak, mevcut fiyatın üstü yasak
@@ -486,8 +658,12 @@ class SellerAgent:
                 persuasion_active=is_persuading,
                 product_condition=obs.product_condition,
                 cunning_mode=cunning_mode,
+                seller_intervention=seller_iv,
                 rng=rng,
             )
+            meta = {}
+            if seller_iv is not None:
+                meta["seller_intervention"] = seller_iv.value
             return AgentDecision(
                 agent="seller",
                 action=AgentAction.ACCEPT,
@@ -495,6 +671,7 @@ class SellerAgent:
                 strategy=obs.personality.value,
                 reason=reason,
                 message=message,
+                metadata=meta,
             )
 
         message, reason = render_seller_dialogue(
@@ -513,8 +690,15 @@ class SellerAgent:
             persuasion_active=is_persuading,
             product_condition=obs.product_condition,
             cunning_mode=cunning_mode,
+            seller_intervention=seller_iv,
             rng=rng,
         )
+        meta: dict[str, object] = {
+            "concession_rate": round(rate, 4),
+            "cunning_mode": cunning_mode,
+        }
+        if seller_iv is not None:
+            meta["seller_intervention"] = seller_iv.value
         return AgentDecision(
             agent="seller",
             action=AgentAction.COUNTER_OFFER,
@@ -522,8 +706,5 @@ class SellerAgent:
             strategy=obs.personality.value,
             reason=reason,
             message=message,
-            metadata={
-                "concession_rate": round(rate, 4),
-                "cunning_mode": cunning_mode,
-            },
+            metadata=meta,
         )

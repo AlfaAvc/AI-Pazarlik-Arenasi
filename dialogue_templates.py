@@ -85,6 +85,7 @@ def render_buyer_dialogue(
     at_budget_limit: bool = False,
     defect_walkaway: bool = False,
     patience_walkaway: bool = False,
+    tft_mode: str = "",
     rng: Optional[random.Random] = None,
     seed: Optional[int] = None,
     extra_note: str = "",
@@ -170,6 +171,14 @@ def render_buyer_dialogue(
                     f"İki tarafı da memnun eden {price_str} fiyatını kabul ediyorum, hayırlı olsun.",
                 ),
             )
+        elif strat == BuyerStrategy.TIT_FOR_TAT:
+            message = _pick(
+                active_rng,
+                (
+                    f"Yapıcı tutumunuza aynı şekilde karşılık veriyorum; {price_str} üzerinden anlaştık!",
+                    f"Karşılıklı adımlarımız sonucu {price_str} makul bir denge oldu. Teklifinizi kabul ediyorum!",
+                ),
+            )
         else:
             message = _pick(
                 active_rng,
@@ -180,7 +189,16 @@ def render_buyer_dialogue(
             )
 
     elif action == AgentAction.PERSUADE:
-        if round_number == 1:
+        if strat == BuyerStrategy.TIT_FOR_TAT:
+            base_msg = _pick(
+                active_rng,
+                (
+                    f"Yaptığınız makul indirimi takdir ediyorum; aynı yapıcı tavırla teklifimi {price_str} seviyesine çıkardım.",
+                    f"İndirim adımınıza olumlu karşılık veriyorum; ortak noktaya yaklaşmak için {price_str} teklif ediyorum.",
+                    f"Samimi esnekliğinize karşılık olarak ben de önemli bir adım atıp {price_str} öneriyorum.",
+                ),
+            )
+        elif round_number == 1:
             base_msg = _pick(
                 active_rng,
                 (
@@ -260,6 +278,39 @@ def render_buyer_dialogue(
                         f"Adil bir denge bulana kadar sabırla devam edebilirim; güncel teklifim {price_str}.",
                     ),
                 )
+        elif strat == BuyerStrategy.TIT_FOR_TAT:
+            if is_opening or tft_mode == "opening":
+                base_msg = _pick(
+                    active_rng,
+                    (
+                        f"Merhaba, {product_name} için yapıcı bir başlangıç yapıyorum: {price_str}. Pazarlıkta sizin yaklaşımınıza göre karşılık vereceğim.",
+                        f"İyi günler, iyi niyetli bir açılış olarak {price_str} öneriyorum; karşılıklı esneklikle hızlıca ilerleyebiliriz.",
+                    ),
+                )
+            elif tft_mode == "firm":
+                base_msg = _pick(
+                    active_rng,
+                    (
+                        f"Önceki turda fiyatta esneklik göstermediğiniz için ben de sert çizgiye geçiyorum; en fazla {price_str} verebilirim.",
+                        f"{seller_str} seviyesinde direnç gösterdiğiniz sürece küçük adım atacağım; güncel teklifim {price_str}.",
+                    ),
+                )
+            elif tft_mode == "cooperative":
+                base_msg = _pick(
+                    active_rng,
+                    (
+                        f"İndirim adımınıza olumlu karşılık veriyorum; ortak noktaya yaklaşmak için {price_str} teklif ediyorum.",
+                        f"Esnek yaklaşımınıza karşılık ben de elimi taşın altına koyup {price_str} sunuyorum.",
+                    ),
+                )
+            else:
+                base_msg = _pick(
+                    active_rng,
+                    (
+                        f"Önceki hamlenize orantılı bir adımla karşılık veriyorum; güncel teklifim {price_str}.",
+                        f"Karşılıklı dengeyi koruyarak teklifimi {price_str} seviyesine güncelledim.",
+                    ),
+                )
         else:
             # BALANCED veya genel durum
             if is_opening:
@@ -301,6 +352,14 @@ def render_buyer_dialogue(
         f"Sabır: {buyer_patience}/100",
         f"Güven: {seller_trust}/100",
     ]
+    if strat == BuyerStrategy.TIT_FOR_TAT and tft_mode:
+        tft_labels = {
+            "opening": "Yapıcı Açılış",
+            "cooperative": "Yapıcı Karşılık",
+            "firm": "Sert Karşılık",
+            "balanced": "Orantılı Karşılık",
+        }
+        reason_parts.append(f"Kısasa Kısas Modu: {tft_labels.get(tft_mode, tft_mode)}")
     if seller_personality is not None:
         reason_parts.append(f"Satıcı Kişiliği: {seller_personality.display_name}")
 
@@ -373,6 +432,7 @@ def render_seller_dialogue(
     buyer_walked_away: bool = False,
     at_min_price: bool = False,
     cunning_mode: str = "",
+    seller_intervention: Optional[PlayerIntervention] = None,
     rng: Optional[random.Random] = None,
     seed: Optional[int] = None,
     extra_note: str = "",
@@ -386,8 +446,25 @@ def render_seller_dialogue(
     defect_names = _format_defects_text(detected_defects)
 
     # 1) Doğal Türkçe diyalog üretimi
-    if action == AgentAction.ACCEPT:
-        if pers == SellerPersonality.STUBBORN:
+    if action == AgentAction.WALK_AWAY:
+        message = _pick(
+            active_rng,
+            (
+                "Bu şartlarda satış yapmam mümkün değil, masadan çekiliyorum. İyi günler.",
+                "Beklentilerimiz çok uzak kaldı; satışı durdurup pazarlıktan çekiliyorum.",
+            ),
+        )
+
+    elif action == AgentAction.ACCEPT:
+        if seller_intervention == PlayerIntervention.SELLER_ACCEPT_OFFER:
+            message = _pick(
+                active_rng,
+                (
+                    f"Teklifiniz benim için uygun; {price_str} üzerinden satışı onaylıyorum, hayırlı olsun!",
+                    f"Ortak noktada buluştuk, {price_str} teklifinizi kabul ediyorum. Güle güle kullanın!",
+                ),
+            )
+        elif pers == SellerPersonality.STUBBORN:
             message = _pick(
                 active_rng,
                 (
@@ -446,6 +523,18 @@ def render_seller_dialogue(
                         f"Anlaşma sağlayamadık, sağlık olsun. {price_str} fiyatından aşağı inemiyorum.",
                     ),
                 )
+        elif seller_intervention == PlayerIntervention.SELLER_HOLD_FIRM:
+            message = _pick(
+                active_rng,
+                (
+                    f"Ürünün kondisyonu ve piyasa değeri ortada; {price_str} fiyatımı kararlılıkla koruyorum.",
+                    f"{buyer_str} teklifini kabul edemem; fiyatımda esneme yapmadan {price_str} seviyesinde bekliyorum.",
+                ),
+            )
+        elif seller_intervention == PlayerIntervention.SELLER_JUSTIFY_VALUE:
+            message = f"Ürünün donanımı, temizliği ve piyasa emsallerine bakıldığında {price_str} oldukça adil bir değer."
+        elif seller_intervention == PlayerIntervention.SELLER_DISCLOSE_DEFECT:
+            message = f"Şeffaf ilerlemek isterim; cihazın durumunu tüm detaylarıyla paylaştım ve {price_str} seviyesini koruyorum."
         elif lowball:
             if pers == SellerPersonality.STUBBORN:
                 message = _pick(
@@ -482,7 +571,31 @@ def render_seller_dialogue(
 
     else:
         # COUNTER_OFFER / MAKE_OFFER
-        if pers == SellerPersonality.STUBBORN:
+        if seller_intervention == PlayerIntervention.SELLER_OFFER_CONCESSION:
+            base_msg = _pick(
+                active_rng,
+                (
+                    f"Orta yolu bulmak adına sizin için anlamlı bir indirim yaptım; yeni fiyatım {price_str}.",
+                    f"Yapıcı ilerlemek istiyorum, fiyatı ciddi biçimde düşerek {price_str} sunuyorum.",
+                ),
+            )
+        elif seller_intervention == PlayerIntervention.SELLER_JUSTIFY_VALUE:
+            base_msg = _pick(
+                active_rng,
+                (
+                    f"Ürünün donanımı, temizliği ve piyasa emsallerine bakıldığında {price_str} oldukça adil bir değer.",
+                    f"Performans ve kondisyon avantajıyla {price_str} rakamı gerçekten hak edilen seviye.",
+                ),
+            )
+        elif seller_intervention == PlayerIntervention.SELLER_DISCLOSE_DEFECT:
+            base_msg = _pick(
+                active_rng,
+                (
+                    f"Şeffaf ilerlemek isterim; cihazın durumunu tüm detaylarıyla paylaştım ve bunu göz önünde bulundurarak {price_str} sunuyorum.",
+                    f"Her detayı açıkça belirttim, buna göre güncellediğim dürüst fiyatım {price_str}.",
+                ),
+            )
+        elif pers == SellerPersonality.STUBBORN:
             base_msg = _pick(
                 active_rng,
                 (
@@ -564,6 +677,8 @@ def render_seller_dialogue(
         f"Kişilik: {pers.display_name}",
         f"Güven: {seller_trust}/100",
     ]
+    if seller_intervention is not None:
+        reason_parts.append(f"Satıcı Müdahalesi: {seller_intervention.display_name}")
     if product_condition:
         reason_parts.append(f"Kondisyon: {product_condition}")
     if persuasion_active:
@@ -585,7 +700,9 @@ def render_seller_dialogue(
         margin_pct = ((price - min_price) / min_price) * 100.0
         margin_note = f" (alt sınırın %{margin_pct:.1f} üzerinde)"
 
-    if action == AgentAction.ACCEPT:
+    if action == AgentAction.WALK_AWAY:
+        action_summary = "Oyuncu (Satıcı) müdahalesiyle satıştan vazgeçilerek pazarlık sonlandırıldı."
+    elif action == AgentAction.ACCEPT:
         action_summary = (
             f"Alıcı teklifi ({buyer_str}) alt sınırı karşıladığı ve kabul eşiğine ulaştığı için kabul edildi{margin_note}."
         )

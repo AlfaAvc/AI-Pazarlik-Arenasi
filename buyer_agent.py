@@ -72,12 +72,37 @@ class BuyerAgent:
         effective_target = min(budget_cap, max(1 if budget_cap >= 1 else 0, obs.target_price))
         return effective_target, None
 
+    @staticmethod
+    def _classify_tit_for_tat_mode(obs: BuyerObservation) -> str:
+        if obs.buyer_offers_count == 0 or obs.buyer_offer is None:
+            return "opening"
+        if obs.last_seller_action is None:
+            return "balanced"
+        if (
+            obs.last_seller_action in (AgentAction.REJECT, AgentAction.WALK_AWAY)
+            or obs.consecutive_rejections >= 1
+            or obs.last_seller_concession <= 0
+            or obs.last_seller_concession_ratio < 0.015
+        ):
+            return "firm"
+        if obs.last_seller_action == AgentAction.COUNTER_OFFER and (
+            obs.last_seller_concession_ratio >= 0.03
+            or (obs.last_seller_concession_ratio >= 0.025 and obs.seller_trust >= 55)
+        ):
+            return "cooperative"
+        return "balanced"
+
     def decide(self, obs: BuyerObservation) -> AgentDecision:
         rng = self._get_rng(obs)
         profile = DIFFICULTY_PROFILES[obs.difficulty]
         active_seller_price = obs.seller_offer if obs.seller_offer is not None else obs.current_price
         effective_target, fair_defect_ceiling = self._compute_targets(obs)
         active_strategy = self._resolve_strategy(obs)
+        tft_mode = (
+            self._classify_tit_for_tat_mode(obs)
+            if active_strategy == BuyerStrategy.TIT_FOR_TAT
+            else ""
+        )
 
         has_high_defect = any(d.severity == DefectSeverity.HIGH for d in obs.detected_defects)
         has_med_or_high_defect = any(
@@ -138,8 +163,15 @@ class BuyerAgent:
                     seller_personality=obs.seller_personality,
                     player_intervention=obs.player_intervention,
                     fair_defect_ceiling=fair_defect_ceiling,
+                    tft_mode=tft_mode,
                     rng=rng,
                 )
+                meta = {
+                    "effective_target": effective_target,
+                    "fair_defect_ceiling": fair_defect_ceiling,
+                }
+                if tft_mode:
+                    meta["tft_mode"] = tft_mode
                 return AgentDecision(
                     agent="buyer",
                     action=AgentAction.ACCEPT,
@@ -147,10 +179,7 @@ class BuyerAgent:
                     strategy=active_strategy.value,
                     reason=reason,
                     message=message,
-                    metadata={
-                        "effective_target": effective_target,
-                        "fair_defect_ceiling": fair_defect_ceiling,
-                    },
+                    metadata=meta,
                 )
 
             # Bütçe sınırı aşılıyorsa kabul yerine bütçe limitinde teklif sun
@@ -174,8 +203,16 @@ class BuyerAgent:
                 player_intervention=obs.player_intervention,
                 fair_defect_ceiling=fair_defect_ceiling,
                 at_budget_limit=True,
+                tft_mode=tft_mode,
                 rng=rng,
             )
+            meta = {
+                "effective_target": effective_target,
+                "fair_defect_ceiling": fair_defect_ceiling,
+                "budget_capped": True,
+            }
+            if tft_mode:
+                meta["tft_mode"] = tft_mode
             return AgentDecision(
                 agent="buyer",
                 action=fallback_action,
@@ -183,11 +220,7 @@ class BuyerAgent:
                 strategy=active_strategy.value,
                 reason=reason,
                 message=message,
-                metadata={
-                    "effective_target": effective_target,
-                    "fair_defect_ceiling": fair_defect_ceiling,
-                    "budget_capped": True,
-                },
+                metadata=meta,
             )
 
         # 3) Otomatik çekilme kontrolleri
@@ -229,8 +262,17 @@ class BuyerAgent:
                 fair_defect_ceiling=fair_defect_ceiling,
                 defect_walkaway=defect_walkaway,
                 patience_walkaway=patience_walkaway,
+                tft_mode=tft_mode,
                 rng=rng,
             )
+            meta = {
+                "effective_target": effective_target,
+                "fair_defect_ceiling": fair_defect_ceiling,
+                "patience_walkaway": patience_walkaway,
+                "defect_walkaway": defect_walkaway,
+            }
+            if tft_mode:
+                meta["tft_mode"] = tft_mode
             return AgentDecision(
                 agent="buyer",
                 action=AgentAction.WALK_AWAY,
@@ -238,12 +280,7 @@ class BuyerAgent:
                 strategy=active_strategy.value,
                 reason=reason,
                 message=message,
-                metadata={
-                    "effective_target": effective_target,
-                    "fair_defect_ceiling": fair_defect_ceiling,
-                    "patience_walkaway": patience_walkaway,
-                    "defect_walkaway": defect_walkaway,
-                },
+                metadata=meta,
             )
 
         # 4) Otomatik kabul kontrolleri (ilk teklif verilmeden otomatik kabul etme!)
@@ -292,9 +329,16 @@ class BuyerAgent:
                     seller_personality=obs.seller_personality,
                     player_intervention=obs.player_intervention,
                     fair_defect_ceiling=fair_defect_ceiling,
-                    extra_note=extra_note,
+                    tft_mode=tft_mode,
                     rng=rng,
+                    extra_note=extra_note,
                 )
+                meta = {
+                    "effective_target": effective_target,
+                    "fair_defect_ceiling": fair_defect_ceiling,
+                }
+                if tft_mode:
+                    meta["tft_mode"] = tft_mode
                 return AgentDecision(
                     agent="buyer",
                     action=AgentAction.ACCEPT,
@@ -302,10 +346,7 @@ class BuyerAgent:
                     strategy=active_strategy.value,
                     reason=reason,
                     message=message,
-                    metadata={
-                        "effective_target": effective_target,
-                        "fair_defect_ceiling": fair_defect_ceiling,
-                    },
+                    metadata=meta,
                 )
 
         # 5) Stratejiye göre teklif hesaplama
@@ -316,6 +357,7 @@ class BuyerAgent:
             fair_defect_ceiling=fair_defect_ceiling,
             active_seller_price=active_seller_price,
             rng=rng,
+            tft_mode=tft_mode,
         )
 
         # Hesaplanan teklif satıcının mevcut teklifine ulaştıysa ve güvenli ise kabul et
@@ -347,8 +389,15 @@ class BuyerAgent:
                 seller_personality=obs.seller_personality,
                 player_intervention=obs.player_intervention,
                 fair_defect_ceiling=fair_defect_ceiling,
+                tft_mode=tft_mode,
                 rng=rng,
             )
+            meta = {
+                "effective_target": effective_target,
+                "fair_defect_ceiling": fair_defect_ceiling,
+            }
+            if tft_mode:
+                meta["tft_mode"] = tft_mode
             return AgentDecision(
                 agent="buyer",
                 action=AgentAction.ACCEPT,
@@ -356,10 +405,7 @@ class BuyerAgent:
                 strategy=active_strategy.value,
                 reason=reason,
                 message=message,
-                metadata={
-                    "effective_target": effective_target,
-                    "fair_defect_ceiling": fair_defect_ceiling,
-                },
+                metadata=meta,
             )
 
         # Bütçe ve aktif satıcı fiyatı sınırları
@@ -367,7 +413,9 @@ class BuyerAgent:
             offer_price = min(obs.buyer_budget, active_seller_price - 1)
         offer_price = max(0, min(obs.buyer_budget, offer_price))
 
-        if active_strategy == BuyerStrategy.PERSUASIVE:
+        if active_strategy == BuyerStrategy.PERSUASIVE or (
+            active_strategy == BuyerStrategy.TIT_FOR_TAT and tft_mode == "cooperative"
+        ):
             action = AgentAction.PERSUADE
         elif obs.buyer_offers_count == 0 or obs.buyer_offer is None:
             action = AgentAction.MAKE_OFFER
@@ -393,6 +441,7 @@ class BuyerAgent:
             player_intervention=obs.player_intervention,
             fair_defect_ceiling=fair_defect_ceiling,
             at_budget_limit=at_budget_limit,
+            tft_mode=tft_mode,
             rng=rng,
         )
 
@@ -403,6 +452,13 @@ class BuyerAgent:
         else:
             offer_price = max(0, min(obs.buyer_budget, offer_price))
 
+        meta = {
+            "effective_target": effective_target,
+            "fair_defect_ceiling": fair_defect_ceiling,
+            "at_budget_limit": at_budget_limit,
+        }
+        if tft_mode:
+            meta["tft_mode"] = tft_mode
         return AgentDecision(
             agent="buyer",
             action=action,
@@ -410,11 +466,7 @@ class BuyerAgent:
             strategy=active_strategy.value,
             reason=reason,
             message=message,
-            metadata={
-                "effective_target": effective_target,
-                "fair_defect_ceiling": fair_defect_ceiling,
-                "at_budget_limit": at_budget_limit,
-            },
+            metadata=meta,
         )
 
     def _calculate_offer(
@@ -426,6 +478,7 @@ class BuyerAgent:
         fair_defect_ceiling: Optional[int],
         active_seller_price: int,
         rng: random.Random,
+        tft_mode: str = "",
     ) -> tuple[int, int]:
         budget_cap = max(0, obs.buyer_budget)
         min_anchor = min(budget_cap, max(1 if budget_cap >= 1 else 0, int(obs.initial_price * 0.45)))
@@ -440,6 +493,13 @@ class BuyerAgent:
             max_willingness = min(budget_cap, int(round(effective_target * (1.0 + 0.06 * progress))))
         elif strategy == BuyerStrategy.PERSUASIVE:
             max_willingness = min(budget_cap, int(round(effective_target * (1.0 + 0.05 * progress))))
+        elif strategy == BuyerStrategy.TIT_FOR_TAT:
+            if tft_mode == "firm":
+                max_willingness = min(budget_cap, int(round(effective_target * 1.02)))
+            elif tft_mode == "cooperative":
+                max_willingness = min(budget_cap, int(round(effective_target * (1.02 + 0.07 * progress))))
+            else:
+                max_willingness = min(budget_cap, int(round(effective_target * (1.0 + 0.06 * progress))))
         else:
             # BALANCED
             max_willingness = min(budget_cap, int(round(effective_target * (1.0 + 0.08 * progress))))
@@ -452,6 +512,8 @@ class BuyerAgent:
                 ratio = 0.88 + rng.uniform(-0.01, 0.01)
             elif strategy == BuyerStrategy.PERSUASIVE:
                 ratio = 0.92 + rng.uniform(-0.01, 0.015)
+            elif strategy == BuyerStrategy.TIT_FOR_TAT:
+                ratio = 0.90 + rng.uniform(-0.01, 0.01)
             else:
                 # BALANCED
                 ratio = 0.90 + rng.uniform(-0.015, 0.015)
@@ -497,6 +559,13 @@ class BuyerAgent:
             step_ratio = 0.26 + 0.08 * progress
         elif strategy == BuyerStrategy.PERSUASIVE:
             step_ratio = 0.31 + (0.04 if obs.seller_trust >= 60 else 0.0) + 0.06 * progress
+        elif strategy == BuyerStrategy.TIT_FOR_TAT:
+            if tft_mode == "firm":
+                step_ratio = 0.14
+            elif tft_mode == "cooperative":
+                step_ratio = 0.42 + 0.08 * progress
+            else:
+                step_ratio = 0.28 + 0.08 * progress
         else:
             # BALANCED
             step_ratio = 0.36 + 0.10 * progress
@@ -509,7 +578,11 @@ class BuyerAgent:
 
         if obs.seller_personality == SellerPersonality.HELPFUL:
             step_ratio -= 0.03
-        elif obs.seller_personality == SellerPersonality.STUBBORN and obs.consecutive_rejections >= 1:
+        elif (
+            obs.seller_personality == SellerPersonality.STUBBORN
+            and obs.consecutive_rejections >= 1
+            and not (strategy == BuyerStrategy.TIT_FOR_TAT and tft_mode == "firm")
+        ):
             step_ratio += 0.03
 
         step_ratio = max(0.12, min(0.58, step_ratio * rng.uniform(0.95, 1.05)))

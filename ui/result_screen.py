@@ -6,7 +6,13 @@ from typing import Any, Callable
 
 from analysis_engine import AnalysisEngine
 from endings import EndingManager
-from models import Achievement, EndingType, GameAnalysis, GameState
+from models import (
+    Achievement,
+    EndingType,
+    GameAnalysis,
+    GameState,
+    PlayerRole,
+)
 from price_graph import PriceGraphWidget
 from ui.components import (
     ACCENT_AMBER,
@@ -116,7 +122,11 @@ class ResultScreenFrame(ctk.CTkFrame):
         product_name = self.state.product.name if self.state.product else "Ürün"
         ctk.CTkLabel(
             top_row,
-            text=f"{product_name}  •  {self.state.difficulty.display_name}  •  Satıcı: {self.state.seller_personality.display_name}",
+            text=(
+                f"Rol: {self.state.player_role.display_name}  •  "
+                f"{product_name}  •  {self.state.difficulty.display_name}  •  "
+                f"Satıcı: {self.state.seller_personality.display_name}"
+            ),
             font=make_font(11, "bold"),
             text_color=TEXT_SECONDARY,
             fg_color="transparent",
@@ -159,20 +169,32 @@ class ResultScreenFrame(ctk.CTkFrame):
         for col in range(4):
             row_frame.grid_columnconfigure(col, weight=1)
 
+        is_seller = self.state.player_role == PlayerRole.SELLER and self.state.product is not None
+
         final_price_str = (
             format_tl(self.analysis.final_price)
             if self.analysis.final_price is not None
             else "Anlaşma Yok"
         )
-        final_sub = (
-            f"Açılış: {format_tl(self.analysis.initial_price)}"
-            if self.analysis.final_price is not None
-            else "Satın alma gerçekleşmedi"
-        )
+        if is_seller and self.state.product is not None:
+            final_sub = (
+                f"Taban: {format_tl(self.state.product.seller_min_price)}"
+                if self.analysis.final_price is not None
+                else "Satış gerçekleşmedi"
+            )
+            card0_title = "Satış Fiyatı"
+        else:
+            final_sub = (
+                f"Açılış: {format_tl(self.analysis.initial_price)}"
+                if self.analysis.final_price is not None
+                else "Satın alma gerçekleşmedi"
+            )
+            card0_title = "Son Fiyat"
+
         self._make_hero_card(
             row_frame,
             col=0,
-            title="Son Fiyat",
+            title=card0_title,
             value=final_price_str,
             subtitle=final_sub,
             accent=ACCENT_BLUE,
@@ -203,15 +225,36 @@ class ResultScreenFrame(ctk.CTkFrame):
             accent=ACCENT_PURPLE,
         )
 
-        savings_pct_str = f"%{self.analysis.savings_percentage:.1f}"
-        self._make_hero_card(
-            row_frame,
-            col=3,
-            title="Toplam Tasarruf",
-            value=format_tl(self.analysis.total_savings),
-            subtitle=f"Liste fiyatına göre {savings_pct_str} indirim",
-            accent=ACCENT_EMERALD if self.analysis.total_savings > 0 else TEXT_MUTED,
-        )
+        if is_seller and self.state.product is not None:
+            if self.state.purchased and self.analysis.final_price is not None:
+                floor_price = self.state.product.seller_min_price
+                margin = max(0, self.analysis.final_price - floor_price)
+                margin_pct = (margin / floor_price) * 100.0 if floor_price > 0 else 0.0
+                card3_val = format_tl(margin)
+                card3_sub = f"Taban fiyata göre +%{margin_pct:.1f} marj"
+                card3_accent = ACCENT_EMERALD if margin > 0 else TEXT_MUTED
+            else:
+                card3_val = format_tl(0)
+                card3_sub = "Satış gerçekleşmedi"
+                card3_accent = TEXT_MUTED
+            self._make_hero_card(
+                row_frame,
+                col=3,
+                title="Taban Üstü Kâr",
+                value=card3_val,
+                subtitle=card3_sub,
+                accent=card3_accent,
+            )
+        else:
+            savings_pct_str = f"%{self.analysis.savings_percentage:.1f}"
+            self._make_hero_card(
+                row_frame,
+                col=3,
+                title="Toplam Tasarruf",
+                value=format_tl(self.analysis.total_savings),
+                subtitle=f"Liste fiyatına göre {savings_pct_str} indirim",
+                accent=ACCENT_EMERALD if self.analysis.total_savings > 0 else TEXT_MUTED,
+            )
 
     @staticmethod
     def _make_hero_card(
@@ -430,36 +473,61 @@ class ResultScreenFrame(ctk.CTkFrame):
             defect_value = "Kusursuz (Gerçek ürün kusuru bulunmuyor)"
             defect_color = ACCENT_EMERALD
 
+        is_seller = self.state.player_role == PlayerRole.SELLER and self.state.product is not None
         metrics: list[tuple[str, str, str, int]] = [
+            ("Oyuncu Rolü", self.state.player_role.display_name, ACCENT_PURPLE, 1),
             ("Başlangıç Fiyatı", format_tl(self.analysis.initial_price), TEXT_PRIMARY, 1),
             (
-                "Son Fiyat",
+                "Satış Fiyatı" if is_seller else "Son Fiyat",
                 format_tl(self.analysis.final_price)
                 if self.analysis.final_price is not None
                 else "Anlaşma Yok (-)",
                 ACCENT_BLUE,
                 1,
             ),
-            ("Toplam Tasarruf", format_tl(self.analysis.total_savings), ACCENT_EMERALD, 1),
-            ("Tasarruf Yüzdesi", f"%{self.analysis.savings_percentage:.2f}", ACCENT_EMERALD, 1),
-            ("Başlangıç Bütçesi", format_tl(self.analysis.initial_budget), TEXT_PRIMARY, 1),
-            ("Kalan Bütçe", format_tl(self.analysis.remaining_budget), ACCENT_PURPLE, 1),
-            ("Son Sabır Puanı", f"{self.analysis.final_patience} / 100", TEXT_PRIMARY, 1),
-            ("Son Güven Puanı", f"{self.analysis.final_trust} / 100", TEXT_PRIMARY, 1),
-            (
-                "Pazarlık Turu Sayısı",
-                f"{self.analysis.rounds_played} / {self.analysis.max_rounds}",
-                TEXT_PRIMARY,
-                1,
-            ),
-            (
-                "İnceleme Sonucu",
-                f"{self.analysis.inspection_status.display_name} — {self.analysis.inspection_summary}",
-                TEXT_SECONDARY,
-                3,
-            ),
-            ("Gerçek Ürün Kusuru Durumu", defect_value, defect_color, 3),
         ]
+        if is_seller and self.state.product is not None:
+            floor_price = self.state.product.seller_min_price
+            margin = (
+                max(0, self.analysis.final_price - floor_price)
+                if self.state.purchased and self.analysis.final_price is not None
+                else 0
+            )
+            metrics.extend(
+                [
+                    ("Satıcı Taban Fiyatı", format_tl(floor_price), TEXT_PRIMARY, 1),
+                    ("Taban Üstü Kâr", format_tl(margin), ACCENT_EMERALD, 1),
+                    ("Alıcı Başlangıç Bütçesi", format_tl(self.analysis.initial_budget), TEXT_PRIMARY, 1),
+                ]
+            )
+        else:
+            metrics.extend(
+                [
+                    ("Toplam Tasarruf", format_tl(self.analysis.total_savings), ACCENT_EMERALD, 1),
+                    ("Tasarruf Yüzdesi", f"%{self.analysis.savings_percentage:.2f}", ACCENT_EMERALD, 1),
+                    ("Başlangıç Bütçesi", format_tl(self.analysis.initial_budget), TEXT_PRIMARY, 1),
+                    ("Kalan Bütçe", format_tl(self.analysis.remaining_budget), ACCENT_PURPLE, 1),
+                ]
+            )
+        metrics.extend(
+            [
+                ("Son Sabır Puanı", f"{self.analysis.final_patience} / 100", TEXT_PRIMARY, 1),
+                ("Son Güven Puanı", f"{self.analysis.final_trust} / 100", TEXT_PRIMARY, 1),
+                (
+                    "Pazarlık Turu Sayısı",
+                    f"{self.analysis.rounds_played} / {self.analysis.max_rounds}",
+                    TEXT_PRIMARY,
+                    1,
+                ),
+                (
+                    "İnceleme Sonucu",
+                    f"{self.analysis.inspection_status.display_name} — {self.analysis.inspection_summary}",
+                    TEXT_SECONDARY,
+                    3,
+                ),
+                ("Gerçek Ürün Kusuru Durumu", defect_value, defect_color, 3),
+            ]
+        )
 
         row_idx = 0
         col_idx = 0

@@ -21,6 +21,7 @@ from models import (
     GameState,
     InspectionType,
     PlayerIntervention,
+    PlayerRole,
     PricePoint,
     ScoringEventType,
     SellerObservation,
@@ -51,6 +52,24 @@ _INTERVENTION_TEXTS: dict[PlayerIntervention, str] = {
     PlayerIntervention.WALK_AWAY: (
         "Oyuncu müdahalesi: Pazarlığı sonlandırıp masadan çekil."
     ),
+    PlayerIntervention.SELLER_HOLD_FIRM: (
+        "Oyuncu (Satıcı) müdahalesi: Mevcut satış fiyatını koru ve taviz verme."
+    ),
+    PlayerIntervention.SELLER_OFFER_CONCESSION: (
+        "Oyuncu (Satıcı) müdahalesi: Orta yolu bulmak için alıcıya makul bir indirim sun."
+    ),
+    PlayerIntervention.SELLER_JUSTIFY_VALUE: (
+        "Oyuncu (Satıcı) müdahalesi: Ürünün donanımını, kondisyonunu ve piyasa değerini savun."
+    ),
+    PlayerIntervention.SELLER_DISCLOSE_DEFECT: (
+        "Oyuncu (Satıcı) müdahalesi: Üründeki olası kusur durumunu şeffaf biçimde alıcıyla paylaş."
+    ),
+    PlayerIntervention.SELLER_ACCEPT_OFFER: (
+        "Oyuncu (Satıcı) müdahalesi: Alıcının mevcut teklifini kabul edip satışı onayla."
+    ),
+    PlayerIntervention.SELLER_WALK_AWAY: (
+        "Oyuncu (Satıcı) müdahalesi: Satıştan vazgeçip pazarlık masasından çekil."
+    ),
 }
 
 
@@ -68,6 +87,7 @@ class GameEngine:
         forced_defect: Any = _UNSET,
         defect_probability: float = 0.65,
         require_purchase_confirmation: bool = False,
+        player_role: PlayerRole = PlayerRole.BUYER,
     ) -> None:
         self._default_product_id = product_id
         self._default_difficulty = difficulty
@@ -78,6 +98,7 @@ class GameEngine:
         self._default_forced_defect = forced_defect
         self._default_defect_probability = defect_probability
         self._default_require_purchase_confirmation = require_purchase_confirmation
+        self._default_player_role = player_role
         self._require_purchase_confirmation = require_purchase_confirmation
 
         self.scoring_system = ScoringSystem()
@@ -102,6 +123,7 @@ class GameEngine:
         forced_defect: Any = _UNSET,
         defect_probability: Optional[float] = None,
         require_purchase_confirmation: Optional[bool] = None,
+        player_role: Optional[PlayerRole] = None,
     ) -> GameState:
         """Oyunu tüm geçmiş verilerden arındırarak sıfırdan başlatır."""
         resolved_product_id = (
@@ -141,6 +163,9 @@ class GameEngine:
             if require_purchase_confirmation is not None
             else self._default_require_purchase_confirmation
         )
+        resolved_role = (
+            player_role if player_role is not None else self._default_player_role
+        )
 
         if resolved_personality is None:
             resolved_personality = random.Random(resolved_seed).choice(
@@ -157,12 +182,20 @@ class GameEngine:
         self.buyer_agent = BuyerAgent(seed=resolved_seed)
         self.seller_agent = SellerAgent(seed=resolved_seed)
 
-        welcome_text = (
-            f"AI Pazarlık Arenası'na hoş geldin! İncelenen ürün: {product.name} "
-            f"({product.condition}) — Açılış fiyatı: {product.initial_price:,} TL. "
-            f"Karşındaki satıcı profili: {resolved_personality.display_name} "
-            f"| Zorluk: {resolved_difficulty.display_name}."
-        ).replace(",", ".")
+        if resolved_role == PlayerRole.SELLER:
+            welcome_text = (
+                f"AI Pazarlık Arenası'na hoş geldin! Rolünüz: Satıcı ({resolved_personality.display_name}) | "
+                f"Ürün: {product.name} ({product.condition}) — Açılış fiyatı: {product.initial_price:,} TL | "
+                f"Taban Fiyatınız: {product.seller_min_price:,} TL | "
+                f"Rakip Alıcı Stratejisi: {resolved_strategy.display_name} | Zorluk: {resolved_difficulty.display_name}."
+            ).replace(",", ".")
+        else:
+            welcome_text = (
+                f"AI Pazarlık Arenası'na hoş geldin! İncelenen ürün: {product.name} "
+                f"({product.condition}) — Açılış fiyatı: {product.initial_price:,} TL. "
+                f"Karşındaki satıcı profili: {resolved_personality.display_name} "
+                f"| Zorluk: {resolved_difficulty.display_name}."
+            ).replace(",", ".")
 
         self.state = GameState(
             buyer_budget=product.buyer_max_budget,
@@ -219,6 +252,9 @@ class GameEngine:
             last_buyer_decision=None,
             last_seller_decision=None,
             analysis=None,
+            player_role=resolved_role,
+            last_seller_action=None,
+            last_seller_concession=0,
         )
 
         if resolved_inspection != InspectionType.NONE:
@@ -407,6 +443,11 @@ class GameEngine:
         if product is None:
             raise RuntimeError("Ürün bilgisi yüklenmeden BuyerObservation oluşturulamaz.")
 
+        concession_ratio = (
+            self.state.last_seller_concession / self.state.initial_price
+            if self.state.initial_price > 0
+            else 0.0
+        )
         return BuyerObservation(
             product_name=product.name,
             product_category=product.category,
@@ -430,6 +471,9 @@ class GameEngine:
             consecutive_rejections=self.state.consecutive_rejections,
             inspection_status=self.state.inspection_status,
             seed=self.state.seed,
+            last_seller_action=self.state.last_seller_action,
+            last_seller_concession=self.state.last_seller_concession,
+            last_seller_concession_ratio=concession_ratio,
         )
 
     def _finalize_ending(self, ending: EndingType, round_number: int) -> None:
@@ -479,16 +523,71 @@ class GameEngine:
         next_round = self.state.negotiation_round + 1
         self.state.negotiation_round = next_round
 
+        is_seller_role = self.state.player_role == PlayerRole.SELLER
+        buyer_iv = None if is_seller_role else intervention
+        seller_iv = intervention if is_seller_role else None
+
+        round_events: list[ScoringEventType] = []
+
+        def _record_score(event_type: ScoringEventType, key: tuple[Any, ...]) -> None:
+            if self.scoring_system.apply_event(self.state, event_type, key):
+                round_events.append(event_type)
+
         if intervention is not None:
             self.state.applied_interventions.append(intervention)
-            if intervention == PlayerIntervention.INSPECT_DETAILED:
+            if buyer_iv == PlayerIntervention.INSPECT_DETAILED:
                 self.perform_inspection(InspectionType.DETAILED)
-            elif intervention == PlayerIntervention.MORE_AGGRESSIVE:
+            elif buyer_iv == PlayerIntervention.MORE_AGGRESSIVE:
                 self.state.selected_strategy = BuyerStrategy.AGGRESSIVE
-            elif intervention == PlayerIntervention.BE_PATIENT:
+            elif buyer_iv == PlayerIntervention.BE_PATIENT:
                 self.state.selected_strategy = BuyerStrategy.PATIENT
-            elif intervention == PlayerIntervention.PERSUADE_SELLER:
+            elif buyer_iv == PlayerIntervention.PERSUADE_SELLER:
                 self.state.selected_strategy = BuyerStrategy.PERSUASIVE
+            elif seller_iv == PlayerIntervention.SELLER_DISCLOSE_DEFECT:
+                actual_defect = product.actual_defect
+                if actual_defect is not None:
+                    if not any(
+                        d.code == actual_defect.code
+                        for d in self.state.detected_defects
+                    ):
+                        self.state.detected_defects.append(actual_defect)
+                    if (
+                        actual_defect.quick_hint
+                        and actual_defect.quick_hint not in self.state.inspection_hints
+                    ):
+                        self.state.inspection_hints.append(actual_defect.quick_hint)
+                    discount_pct = int(round(actual_defect.fair_discount_ratio * 100))
+                    self.state.inspection_report = (
+                        f"Satıcı şeffaf biçimde kusuru paylaştı: {actual_defect.name} "
+                        f"[{actual_defect.severity.display_name}]. {actual_defect.description} "
+                        f"(Önerilen adil indirim: %{discount_pct})"
+                    )
+                else:
+                    self.state.inspection_report = (
+                        "Satıcı ürünün kusursuz olduğunu şeffaf biçimde doğruladı."
+                    )
+                self.state.inspection_status = InspectionType.DETAILED
+                self.state.chat_log.append(
+                    ChatMessage(
+                        round_number=next_round,
+                        sender="system",
+                        sender_title="Satıcı Beyanı",
+                        text=self.state.inspection_report,
+                        reason="Satıcı ürün durumunu şeffaf biçimde paylaştı",
+                        price=None,
+                        badge="ŞEFFAF PAYLAŞIM",
+                    )
+                )
+                _record_score(
+                    ScoringEventType.RESPECTFUL_PERSUASION,
+                    ("seller_disclose", "transparent"),
+                )
+
+            intervention_price: Optional[int] = None
+            if intervention == PlayerIntervention.ACCEPT_CURRENT:
+                intervention_price = self.state.seller_offer
+            elif intervention == PlayerIntervention.SELLER_ACCEPT_OFFER:
+                intervention_price = self.state.buyer_offer
 
             self.state.chat_log.append(
                 ChatMessage(
@@ -499,26 +598,16 @@ class GameEngine:
                         intervention, intervention.display_name
                     ),
                     reason=intervention.display_name,
-                    price=(
-                        self.state.seller_offer
-                        if intervention == PlayerIntervention.ACCEPT_CURRENT
-                        else None
-                    ),
+                    price=intervention_price,
                     badge="MÜDAHALE",
                 )
             )
 
-        buyer_obs = self.get_buyer_observation(intervention=intervention)
+        buyer_obs = self.get_buyer_observation(intervention=buyer_iv)
         raw_buyer = self.buyer_agent.decide(buyer_obs)
         buyer_decision, _ = self.negotiation_system.validate_buyer_decision(
             raw_buyer, self.state
         )
-
-        round_events: list[ScoringEventType] = []
-
-        def _record_score(event_type: ScoringEventType, key: tuple[Any, ...]) -> None:
-            if self.scoring_system.apply_event(self.state, event_type, key):
-                round_events.append(event_type)
 
         # Her tur geçişi yalnızca sabrı azaltır (güven artışı asla otomatik değildir)
         _record_score(
@@ -547,7 +636,7 @@ class GameEngine:
 
         if (
             buyer_decision.strategy == BuyerStrategy.AGGRESSIVE.value
-            or intervention == PlayerIntervention.MORE_AGGRESSIVE
+            or buyer_iv == PlayerIntervention.MORE_AGGRESSIVE
         ):
             _record_score(
                 ScoringEventType.AGGRESSIVE_PRESSURE,
@@ -556,7 +645,7 @@ class GameEngine:
 
         if (
             buyer_decision.strategy == BuyerStrategy.PATIENT.value
-            or intervention == PlayerIntervention.BE_PATIENT
+            or buyer_iv == PlayerIntervention.BE_PATIENT
         ):
             _record_score(
                 ScoringEventType.PATIENT_APPROACH,
@@ -592,8 +681,14 @@ class GameEngine:
 
         persuasion_active = (
             buyer_decision.action == AgentAction.PERSUADE
-            or intervention == PlayerIntervention.PERSUADE_SELLER
+            or buyer_iv == PlayerIntervention.PERSUADE_SELLER
         )
+        if seller_iv == PlayerIntervention.SELLER_JUSTIFY_VALUE:
+            _record_score(
+                ScoringEventType.RESPECTFUL_PERSUASION,
+                (next_round, ScoringEventType.RESPECTFUL_PERSUASION, "seller_justify"),
+            )
+
         buyer_offer_for_seller = (
             buyer_decision.price
             if (
@@ -616,6 +711,7 @@ class GameEngine:
         except ValueError:
             seller_obs_strategy = self.state.selected_strategy
 
+        prev_seller_ask = self.state.seller_offer
         seller_obs = SellerObservation(
             product_name=product.name,
             product_category=product.category,
@@ -636,6 +732,7 @@ class GameEngine:
             consecutive_rejections=self.state.consecutive_rejections,
             persuasion_active=persuasion_active,
             seed=self.state.seed,
+            seller_intervention=seller_iv,
         )
 
         raw_seller = self.seller_agent.decide(seller_obs)
@@ -643,6 +740,21 @@ class GameEngine:
             raw_seller, self.state, buyer_decision
         )
         self.state.last_seller_decision = seller_decision
+        self.state.last_seller_action = seller_decision.action
+        if (
+            seller_decision.action == AgentAction.COUNTER_OFFER
+            and seller_decision.price is not None
+        ):
+            self.state.last_seller_concession = max(
+                0, prev_seller_ask - seller_decision.price
+            )
+        else:
+            self.state.last_seller_concession = 0
+
+        explicit_player_accept = (
+            buyer_iv == PlayerIntervention.ACCEPT_CURRENT
+            or seller_iv == PlayerIntervention.SELLER_ACCEPT_OFFER
+        )
 
         if (
             seller_decision.action == AgentAction.ACCEPT
@@ -657,7 +769,7 @@ class GameEngine:
             if product.seller_min_price <= deal_price <= self.state.buyer_budget:
                 if (
                     self._require_purchase_confirmation
-                    and intervention != PlayerIntervention.ACCEPT_CURRENT
+                    and not explicit_player_accept
                 ):
                     self.state.awaiting_purchase_decision = True
                     self.state.pending_purchase_price = deal_price
@@ -708,7 +820,7 @@ class GameEngine:
                 if conv is not None:
                     if (
                         self._require_purchase_confirmation
-                        and intervention != PlayerIntervention.ACCEPT_CURRENT
+                        and not explicit_player_accept
                     ):
                         self.state.awaiting_purchase_decision = True
                         self.state.pending_purchase_price = conv
@@ -761,26 +873,49 @@ class GameEngine:
             and self.state.buyer_patience > 0
             and not self.state.walked_away
             and not self.state.seller_walked_away
-            and product.seller_min_price <= self.state.seller_offer <= self.state.buyer_budget
         ):
-            self.state.awaiting_purchase_decision = True
-            self.state.pending_purchase_price = self.state.seller_offer
+            if is_seller_role:
+                if (
+                    self.state.buyer_offer is not None
+                    and product.seller_min_price
+                    <= self.state.buyer_offer
+                    <= self.state.buyer_budget
+                ):
+                    self.state.awaiting_purchase_decision = True
+                    self.state.pending_purchase_price = self.state.buyer_offer
+            elif (
+                product.seller_min_price
+                <= self.state.seller_offer
+                <= self.state.buyer_budget
+            ):
+                self.state.awaiting_purchase_decision = True
+                self.state.pending_purchase_price = self.state.seller_offer
 
         if (
             self.state.awaiting_purchase_decision
             and self.state.pending_purchase_price is not None
         ):
             prompt_price_text = f"{self.state.pending_purchase_price:,} TL".replace(",", ".")
+            if is_seller_role:
+                prompt_text = (
+                    f"Konuşma tamamlandı; masadaki son alıcı teklifi {prompt_price_text}. "
+                    "Ürünü bu fiyattan satmak istiyor musunuz? (Ürünü Sat / Satıştan Vazgeç)"
+                )
+                prompt_reason = "Oyuncunun (Satıcı) son satış onayı bekleniyor"
+            else:
+                prompt_text = (
+                    f"Konuşma tamamlandı; masadaki son fiyat {prompt_price_text}. "
+                    "Ürünü bu fiyattan satın almak istiyor musunuz? (Ürünü Al / Ürünü Alma)"
+                )
+                prompt_reason = "Oyuncunun son satın alma onayı bekleniyor"
+
             self.state.chat_log.append(
                 ChatMessage(
                     round_number=next_round,
                     sender="system",
                     sender_title="Son Karar",
-                    text=(
-                        f"Konuşma tamamlandı; masadaki son fiyat {prompt_price_text}. "
-                        "Ürünü bu fiyattan satın almak istiyor musunuz? (Ürünü Al / Ürünü Alma)"
-                    ),
-                    reason="Oyuncunun son satın alma onayı bekleniyor",
+                    text=prompt_text,
+                    reason=prompt_reason,
                     price=self.state.pending_purchase_price,
                     badge="KARAR BEKLENİYOR",
                 )
@@ -805,7 +940,7 @@ class GameEngine:
         return turn_record
 
     def resolve_purchase_decision(self, buy: bool) -> GameState:
-        """Konuşma sonundaki son satın alma (al / alma) kararını işler."""
+        """Konuşma sonundaki son satın alma/satış kararını işler."""
         if self.state.game_over or not self.state.awaiting_purchase_decision:
             return self.state
 
@@ -813,6 +948,7 @@ class GameEngine:
         self.state.awaiting_purchase_decision = False
         self.state.pending_purchase_price = None
         product = self.state.product
+        is_seller_role = self.state.player_role == PlayerRole.SELLER
 
         if (
             buy
@@ -834,29 +970,46 @@ class GameEngine:
                     deal_price=price,
                 )
             price_text = f"{price:,} TL".replace(",", ".")
+            if is_seller_role:
+                msg_text = f"Son karar: {price_text} üzerinden ürünü satmaya karar verdim."
+                msg_reason = "Oyuncu konuşma sonunda ürünü satmayı onayladı"
+                msg_badge = "SATIŞI ONAYLA"
+            else:
+                msg_text = f"Son karar: {price_text} üzerinden ürünü satın almaya karar verdim."
+                msg_reason = "Oyuncu konuşma sonunda ürünü satın almayı onayladı"
+                msg_badge = "SATIN AL"
             self.state.chat_log.append(
                 ChatMessage(
                     round_number=self.state.negotiation_round,
                     sender="player",
                     sender_title="Oyuncu",
-                    text=f"Son karar: {price_text} üzerinden ürünü satın almaya karar verdim.",
-                    reason="Oyuncu konuşma sonunda ürünü satın almayı onayladı",
+                    text=msg_text,
+                    reason=msg_reason,
                     price=price,
-                    badge="SATIN AL",
+                    badge=msg_badge,
                 )
             )
         else:
             self.state.purchased = False
-            self.state.walked_away = True
+            if is_seller_role:
+                self.state.seller_walked_away = True
+                msg_text = "Son karar: Konuşma sonunda satışı gerçekleştirmemeye karar verdim."
+                msg_reason = "Oyuncu konuşma sonunda satıştan vazgeçti"
+                msg_badge = "SATIŞTAN VAZGEÇ"
+            else:
+                self.state.walked_away = True
+                msg_text = "Son karar: Konuşma sonunda ürünü almamaya karar verdim."
+                msg_reason = "Oyuncu konuşma sonunda satın almadan vazgeçti"
+                msg_badge = "VAZGEÇ"
             self.state.chat_log.append(
                 ChatMessage(
                     round_number=self.state.negotiation_round,
                     sender="player",
                     sender_title="Oyuncu",
-                    text="Son karar: Konuşma sonunda ürünü almamaya karar verdim.",
-                    reason="Oyuncu konuşma sonunda satın almadan vazgeçti",
+                    text=msg_text,
+                    reason=msg_reason,
                     price=None,
-                    badge="VAZGEÇ",
+                    badge=msg_badge,
                 )
             )
 

@@ -21,6 +21,7 @@ from models import (
     EndingType,
     InspectionType,
     PlayerIntervention,
+    PlayerRole,
     ScoringEventType,
     SellerPersonality,
 )
@@ -558,6 +559,118 @@ class TestGameEngine(unittest.TestCase):
         self.assertTrue(engine.state.game_over)
         self.assertFalse(engine.state.purchased)
         self.assertEqual(engine.state.ending_type, EndingType.NO_AGREEMENT)
+
+    def test_seller_role_with_tit_for_tat_buyer_reciprocity(self) -> None:
+        engine = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.PROFESSIONAL,
+            buyer_strategy=BuyerStrategy.TIT_FOR_TAT,
+            seed=42,
+            forced_defect=None,
+            player_role=PlayerRole.SELLER,
+        )
+        self.assertEqual(engine.state.player_role, PlayerRole.SELLER)
+        initial_ask = engine.state.seller_offer
+
+        # Tur 1: Oyuncu (Satıcı) fiyatı sert korur -> REJECT ve sıfır indirim
+        t1 = engine.step_round(intervention=PlayerIntervention.SELLER_HOLD_FIRM)
+        assert t1 is not None
+        self.assertEqual(t1.buyer_decision.metadata.get("tft_mode"), "opening")
+        self.assertIsNotNone(t1.seller_decision)
+        assert t1.seller_decision is not None
+        self.assertEqual(t1.seller_decision.action, AgentAction.REJECT)
+        self.assertEqual(t1.seller_offer, initial_ask)
+        self.assertEqual(engine.state.last_seller_action, AgentAction.REJECT)
+        self.assertEqual(engine.state.last_seller_concession, 0)
+
+        # Tur 2: AI Alıcı Tur 1 direncini sert ("firm") aynalar; Satıcı makul indirim yapar
+        t2 = engine.step_round(intervention=PlayerIntervention.SELLER_OFFER_CONCESSION)
+        assert t2 is not None
+        self.assertEqual(t2.buyer_decision.metadata.get("tft_mode"), "firm")
+        self.assertEqual(t2.buyer_decision.action, AgentAction.COUNTER_OFFER)
+        self.assertIsNotNone(t2.seller_decision)
+        assert t2.seller_decision is not None
+        self.assertEqual(t2.seller_decision.action, AgentAction.COUNTER_OFFER)
+        self.assertLess(t2.seller_offer, initial_ask)
+        self.assertGreater(engine.state.last_seller_concession, 0)
+
+        # Tur 3: AI Alıcı Tur 2'deki makul indirimi yapıcı ("cooperative") aynalar
+        t3 = engine.step_round()
+        assert t3 is not None
+        self.assertEqual(t3.buyer_decision.metadata.get("tft_mode"), "cooperative")
+        self.assertEqual(t3.buyer_decision.action, AgentAction.PERSUADE)
+
+    def test_seller_role_disclose_defect_and_final_sell_decline_decision(self) -> None:
+        # Kusuru şeffaf paylaşma gerçek kusuru alıcıya açar ve güveni artırır
+        engine = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.MEDIUM,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.PROFESSIONAL,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            forced_defect="smartphone_charging_port_loose",
+            require_purchase_confirmation=True,
+            player_role=PlayerRole.SELLER,
+        )
+        t1 = engine.step_round(intervention=PlayerIntervention.SELLER_DISCLOSE_DEFECT)
+        assert t1 is not None
+        self.assertEqual(engine.state.inspection_status, InspectionType.DETAILED)
+        self.assertEqual(len(engine.state.detected_defects), 1)
+        self.assertEqual(
+            engine.state.detected_defects[0].code, "smartphone_charging_port_loose"
+        )
+        self.assertGreater(engine.state.seller_trust, 50)
+
+        # Satıcı rolünde konuşma sonu onay beklemesi -> Satıştan Vazgeç (buy=False)
+        engine_decline = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.EASY,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.HELPFUL,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            forced_defect=None,
+            require_purchase_confirmation=True,
+            player_role=PlayerRole.SELLER,
+        )
+        for _ in range(10):
+            if engine_decline.state.awaiting_purchase_decision or engine_decline.state.game_over:
+                break
+            engine_decline.step_round()
+
+        self.assertTrue(engine_decline.state.awaiting_purchase_decision)
+        engine_decline.resolve_purchase_decision(buy=False)
+        self.assertTrue(engine_decline.state.game_over)
+        self.assertFalse(engine_decline.state.purchased)
+        self.assertTrue(engine_decline.state.seller_walked_away)
+        self.assertEqual(engine_decline.state.ending_type, EndingType.NO_AGREEMENT)
+
+        # Satıcı rolünde konuşma sonu onay -> Ürünü Sat (buy=True)
+        engine_sell = GameEngine(
+            product_id="smartphone_pro14",
+            difficulty=Difficulty.EASY,
+            inspection_type=InspectionType.NONE,
+            seller_personality=SellerPersonality.HELPFUL,
+            buyer_strategy=BuyerStrategy.BALANCED,
+            seed=42,
+            forced_defect=None,
+            require_purchase_confirmation=True,
+            player_role=PlayerRole.SELLER,
+        )
+        for _ in range(10):
+            if engine_sell.state.awaiting_purchase_decision or engine_sell.state.game_over:
+                break
+            engine_sell.step_round()
+
+        self.assertTrue(engine_sell.state.awaiting_purchase_decision)
+        expected_price = engine_sell.state.pending_purchase_price
+        engine_sell.resolve_purchase_decision(buy=True)
+        self.assertTrue(engine_sell.state.game_over)
+        self.assertTrue(engine_sell.state.purchased)
+        self.assertEqual(engine_sell.state.final_price, expected_price)
 
 
 if __name__ == "__main__":

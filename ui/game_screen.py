@@ -5,7 +5,13 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from game_engine import GameEngine
-from models import DefectSeverity, GameState, InspectionType, PlayerIntervention
+from models import (
+    DefectSeverity,
+    GameState,
+    InspectionType,
+    PlayerIntervention,
+    PlayerRole,
+)
 from price_graph import PriceGraphWidget
 from ui.components import (
     ACCENT_AMBER,
@@ -315,16 +321,17 @@ class GameScreenFrame(ctk.CTkFrame):
         )
 
         # Ajan Durum Kartları
+        is_seller = state.player_role == PlayerRole.SELLER
         self._buyer_card = AgentStatusCard(
             left_col,
-            role_title="Alıcı Ajan",
+            role_title="Alıcı Ajan (AI)" if is_seller else "Alıcı Ajan (Siz)",
             accent_color=ACCENT_BLUE,
         )
         self._buyer_card.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 8))
 
         self._seller_card = AgentStatusCard(
             left_col,
-            role_title="Satıcı Ajan",
+            role_title="Satıcı Ajan (Siz)" if is_seller else "Satıcı Ajan (AI)",
             accent_color=ACCENT_PURPLE,
         )
         self._seller_card.grid(row=2, column=0, sticky="ew", padx=8, pady=(0, 8))
@@ -454,6 +461,8 @@ class GameScreenFrame(ctk.CTkFrame):
         self.price_graph.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
 
     def _build_control_bar(self) -> None:
+        is_seller = self.engine.state.player_role == PlayerRole.SELLER
+
         bar = ctk.CTkFrame(
             self,
             fg_color=BG_SURFACE,
@@ -470,7 +479,11 @@ class GameScreenFrame(ctk.CTkFrame):
 
         ctk.CTkLabel(
             hdr,
-            text="Oyuncu Müdahale Konsolu",
+            text=(
+                "Satıcı Müdahale Konsolu (Siz: Satıcı)"
+                if is_seller
+                else "Oyuncu Müdahale Konsolu (Siz: Alıcı)"
+            ),
             font=make_font(12, "bold"),
             text_color=TEXT_SECONDARY,
             fg_color="transparent",
@@ -487,39 +500,67 @@ class GameScreenFrame(ctk.CTkFrame):
         )
         self._action_hint_lbl.grid(row=0, column=1, sticky="e")
 
-        # Üst düğme sırası: 4 strateji/inceleme müdahalesi
+        # Üst düğme sırası
         row1 = ctk.CTkFrame(bar, fg_color="transparent")
         row1.grid(row=1, column=0, sticky="ew", padx=14, pady=(2, 4))
         self._row1 = row1
         for col in range(4):
             row1.grid_columnconfigure(col, weight=1)
 
-        row1_specs: list[tuple[PlayerIntervention, str, str, str]] = [
-            (
-                PlayerIntervention.MORE_AGGRESSIVE,
-                "Daha Agresif Pazarlık Yap",
-                "#B45309",
-                ACCENT_AMBER_HOVER,
-            ),
-            (
-                PlayerIntervention.BE_PATIENT,
-                "Sabırlı Ol",
-                "#0F766E",
-                ACCENT_TEAL,
-            ),
-            (
-                PlayerIntervention.PERSUADE_SELLER,
-                "Satıcıyı İkna Etmeye Çalış",
-                ACCENT_PURPLE_HOVER,
-                ACCENT_PURPLE,
-            ),
-            (
-                PlayerIntervention.INSPECT_DETAILED,
-                "Ürünü Detaylı İncele",
-                "#1D4ED8",
-                ACCENT_BLUE_HOVER,
-            ),
-        ]
+        if is_seller:
+            row1_specs: list[tuple[PlayerIntervention, str, str, str]] = [
+                (
+                    PlayerIntervention.SELLER_HOLD_FIRM,
+                    "Fiyatı Sert Koru",
+                    "#B45309",
+                    ACCENT_AMBER_HOVER,
+                ),
+                (
+                    PlayerIntervention.SELLER_OFFER_CONCESSION,
+                    "Makul İndirim Yap",
+                    "#0F766E",
+                    ACCENT_TEAL,
+                ),
+                (
+                    PlayerIntervention.SELLER_JUSTIFY_VALUE,
+                    "Ürünün Değerini Savun",
+                    ACCENT_PURPLE_HOVER,
+                    ACCENT_PURPLE,
+                ),
+                (
+                    PlayerIntervention.SELLER_DISCLOSE_DEFECT,
+                    "Kusuru Şeffaf Paylaş",
+                    "#1D4ED8",
+                    ACCENT_BLUE_HOVER,
+                ),
+            ]
+        else:
+            row1_specs = [
+                (
+                    PlayerIntervention.MORE_AGGRESSIVE,
+                    "Daha Agresif Pazarlık Yap",
+                    "#B45309",
+                    ACCENT_AMBER_HOVER,
+                ),
+                (
+                    PlayerIntervention.BE_PATIENT,
+                    "Sabırlı Ol",
+                    "#0F766E",
+                    ACCENT_TEAL,
+                ),
+                (
+                    PlayerIntervention.PERSUADE_SELLER,
+                    "Satıcıyı İkna Etmeye Çalış",
+                    ACCENT_PURPLE_HOVER,
+                    ACCENT_PURPLE,
+                ),
+                (
+                    PlayerIntervention.INSPECT_DETAILED,
+                    "Ürünü Detaylı İncele",
+                    "#1D4ED8",
+                    ACCENT_BLUE_HOVER,
+                ),
+            ]
         for col, (iv, text, fg, hover) in enumerate(row1_specs):
             btn = ctk.CTkButton(
                 row1,
@@ -542,26 +583,48 @@ class GameScreenFrame(ctk.CTkFrame):
         for col in range(3):
             row2.grid_columnconfigure(col, weight=1)
 
-        row2_specs: list[tuple[Optional[PlayerIntervention], str, str, str]] = [
-            (
-                PlayerIntervention.ACCEPT_CURRENT,
-                "Mevcut Teklifi Kabul Et",
-                ACCENT_EMERALD_HOVER,
-                ACCENT_EMERALD,
-            ),
-            (
-                PlayerIntervention.WALK_AWAY,
-                "Pazarlıktan Çekil",
-                ACCENT_RED_HOVER,
-                ACCENT_RED,
-            ),
-            (
-                None,
-                "Sonraki Turu Oynat",
-                ACCENT_BLUE_HOVER,
-                ACCENT_BLUE,
-            ),
-        ]
+        if is_seller:
+            row2_specs: list[tuple[Optional[PlayerIntervention], str, str, str]] = [
+                (
+                    PlayerIntervention.SELLER_ACCEPT_OFFER,
+                    "Alıcı Teklifini Kabul Et",
+                    ACCENT_EMERALD_HOVER,
+                    ACCENT_EMERALD,
+                ),
+                (
+                    PlayerIntervention.SELLER_WALK_AWAY,
+                    "Satıştan Vazgeç",
+                    ACCENT_RED_HOVER,
+                    ACCENT_RED,
+                ),
+                (
+                    None,
+                    "Sonraki Turu Oynat",
+                    ACCENT_BLUE_HOVER,
+                    ACCENT_BLUE,
+                ),
+            ]
+        else:
+            row2_specs = [
+                (
+                    PlayerIntervention.ACCEPT_CURRENT,
+                    "Mevcut Teklifi Kabul Et",
+                    ACCENT_EMERALD_HOVER,
+                    ACCENT_EMERALD,
+                ),
+                (
+                    PlayerIntervention.WALK_AWAY,
+                    "Pazarlıktan Çekil",
+                    ACCENT_RED_HOVER,
+                    ACCENT_RED,
+                ),
+                (
+                    None,
+                    "Sonraki Turu Oynat",
+                    ACCENT_BLUE_HOVER,
+                    ACCENT_BLUE,
+                ),
+            ]
         for col, (iv, text, fg, hover) in enumerate(row2_specs):
             btn = ctk.CTkButton(
                 row2,
@@ -577,7 +640,7 @@ class GameScreenFrame(ctk.CTkFrame):
             btn.grid(row=0, column=col, sticky="ew", padx=4)
             self._action_buttons[iv] = btn
 
-        # Konuşma sonu karar paneli: Ürünü Satın Al / Ürünü Alma
+        # Konuşma sonu karar paneli
         self._decision_frame = ctk.CTkFrame(
             bar,
             fg_color=BG_CARD_ALT,
@@ -607,7 +670,7 @@ class GameScreenFrame(ctk.CTkFrame):
 
         self._buy_btn = ctk.CTkButton(
             dec_btns,
-            text="Ürünü Satın Al",
+            text="Ürünü Sat" if is_seller else "Ürünü Satın Al",
             font=make_font(13, "bold"),
             fg_color=ACCENT_EMERALD_HOVER,
             hover_color=ACCENT_EMERALD,
@@ -620,7 +683,7 @@ class GameScreenFrame(ctk.CTkFrame):
 
         self._decline_btn = ctk.CTkButton(
             dec_btns,
-            text="Ürünü Alma (Vazgeç)",
+            text="Satıştan Vazgeç" if is_seller else "Ürünü Alma (Vazgeç)",
             font=make_font(13, "bold"),
             fg_color=ACCENT_RED_HOVER,
             hover_color=ACCENT_RED,
@@ -640,9 +703,11 @@ class GameScreenFrame(ctk.CTkFrame):
             return
         state = self.engine.state
         product = state.product
+        is_seller = state.player_role == PlayerRole.SELLER
 
         self._header_sub_lbl.configure(
             text=(
+                f"Rolünüz: {state.player_role.display_name}  •  "
                 f"{product.name if product else 'Ürün'}  •  "
                 f"Alıcı Stratejisi: {state.selected_strategy.display_name}"
             )
@@ -660,7 +725,10 @@ class GameScreenFrame(ctk.CTkFrame):
         # Ürün & İnceleme Kartı
         target_price = product.buyer_target_price if product is not None else None
         self._open_price_lbl.configure(text=f"Açılış: {format_tl(state.initial_price)}")
-        self._target_price_lbl.configure(text=f"Hedef: {format_tl(target_price)}")
+        if is_seller and product is not None:
+            self._target_price_lbl.configure(text=f"Taban: {format_tl(product.seller_min_price)}")
+        else:
+            self._target_price_lbl.configure(text=f"Hedef: {format_tl(target_price)}")
 
         insp_badge_color = {
             InspectionType.NONE: BG_CARD_ALT,
@@ -689,6 +757,14 @@ class GameScreenFrame(ctk.CTkFrame):
             self._defect_status_lbl.configure(
                 text="Kusur Durumu: Detaylı testte kusur saptanmadı.",
                 text_color=ACCENT_EMERALD,
+            )
+        elif is_seller and product is not None and product.actual_defect is not None:
+            self._defect_status_lbl.configure(
+                text=(
+                    f"Satıcı Bilgisi: {product.actual_defect.name} "
+                    f"({product.actual_defect.severity.display_name}) — Alıcı henüz tespit etmedi."
+                ),
+                text_color=ACCENT_AMBER,
             )
         elif state.inspection_status == InspectionType.QUICK:
             self._defect_status_lbl.configure(
@@ -832,14 +908,23 @@ class GameScreenFrame(ctk.CTkFrame):
 
     def _refresh_button_states(self) -> None:
         state = self.engine.state
+        is_seller = state.player_role == PlayerRole.SELLER
         awaiting = state.awaiting_purchase_decision and not state.game_over
         locked = self._busy or self._destroyed or state.game_over or awaiting
         for iv, btn in self._action_buttons.items():
             if locked:
                 btn.configure(state="disabled")
             elif (
-                iv == PlayerIntervention.INSPECT_DETAILED
+                iv in (PlayerIntervention.INSPECT_DETAILED, PlayerIntervention.SELLER_DISCLOSE_DEFECT)
                 and state.inspection_status == InspectionType.DETAILED
+            ):
+                btn.configure(state="disabled")
+            elif (
+                iv == PlayerIntervention.SELLER_ACCEPT_OFFER
+                and (
+                    state.buyer_offer is None
+                    or (state.product is not None and state.buyer_offer < state.product.seller_min_price)
+                )
             ):
                 btn.configure(state="disabled")
             else:
@@ -850,21 +935,37 @@ class GameScreenFrame(ctk.CTkFrame):
             self._row2.grid_remove()
             self._decision_frame.grid(row=3, column=0, sticky="ew", padx=14, pady=(4, 10))
             price_text = format_tl(state.pending_purchase_price)
-            self._decision_prompt_lbl.configure(
-                text=(
-                    f"Konuşma tamamlandı! Masadaki son fiyat: {price_text} — "
-                    "Ürünü satın almak istiyor musunuz?"
-                )
-            )
             dec_state = "disabled" if (self._busy or self._destroyed) else "normal"
-            self._buy_btn.configure(
-                text=f"Ürünü Satın Al ({price_text})",
-                state=dec_state,
-            )
-            self._decline_btn.configure(
-                text="Ürünü Alma (Vazgeç)",
-                state=dec_state,
-            )
+            if is_seller:
+                self._decision_prompt_lbl.configure(
+                    text=(
+                        f"Konuşma tamamlandı! Alıcının son teklifi: {price_text} — "
+                        "Ürünü satmak istiyor musunuz?"
+                    )
+                )
+                self._buy_btn.configure(
+                    text=f"Ürünü Sat ({price_text})",
+                    state=dec_state,
+                )
+                self._decline_btn.configure(
+                    text="Satıştan Vazgeç",
+                    state=dec_state,
+                )
+            else:
+                self._decision_prompt_lbl.configure(
+                    text=(
+                        f"Konuşma tamamlandı! Masadaki son fiyat: {price_text} — "
+                        "Ürünü satın almak istiyor musunuz?"
+                    )
+                )
+                self._buy_btn.configure(
+                    text=f"Ürünü Satın Al ({price_text})",
+                    state=dec_state,
+                )
+                self._decline_btn.configure(
+                    text="Ürünü Alma (Vazgeç)",
+                    state=dec_state,
+                )
         else:
             self._decision_frame.grid_remove()
             self._row1.grid(row=1, column=0, sticky="ew", padx=14, pady=(2, 4))
@@ -938,9 +1039,14 @@ class GameScreenFrame(ctk.CTkFrame):
         elif self.engine.state.awaiting_purchase_decision:
             self._busy = False
             self._refresh_button_states()
-            self._action_hint_lbl.configure(
-                text="Konuşma sonunda ürünü alıp almama kararınızı verin."
-            )
+            if self.engine.state.player_role == PlayerRole.SELLER:
+                self._action_hint_lbl.configure(
+                    text="Konuşma sonunda ürünü satıp satmama kararınızı verin."
+                )
+            else:
+                self._action_hint_lbl.configure(
+                    text="Konuşma sonunda ürünü alıp almama kararınızı verin."
+                )
         else:
             self._busy = False
             self._refresh_button_states()

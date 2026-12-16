@@ -15,6 +15,7 @@ from models import (
     GameState,
     InspectionType,
     PlayerIntervention,
+    PlayerRole,
     SellerPersonality,
     TurnRecord,
 )
@@ -99,6 +100,7 @@ def run_cli(
     seller_personality: Optional[SellerPersonality],
     seed: Optional[int],
     auto: bool,
+    player_role: PlayerRole = PlayerRole.BUYER,
 ) -> int:
     """Konsol tabanlı pazarlık simülasyonunu (otomatik veya etkileşimli) çalıştırır."""
     engine = GameEngine(
@@ -109,6 +111,7 @@ def run_cli(
         buyer_strategy=buyer_strategy,
         seed=seed,
         require_purchase_confirmation=not auto,
+        player_role=player_role,
     )
     state = engine.state
     assert state.product is not None
@@ -116,12 +119,17 @@ def run_cli(
     print("=" * 68)
     print("AI PAZARLIK ARENASI — KONSOL SİMÜLASYONU")
     print("=" * 68)
+    print(f"Rol        : {state.player_role.display_name}")
     print(f"Ürün       : {state.product.name} ({state.product.category.display_name})")
     print(f"Kondisyon  : {state.product_condition}")
     print(f"Açılış     : {_format_tl(state.initial_price)} | Bütçe: {_format_tl(state.initial_budget)}")
-    print(f"Hedef Fiyat: {_format_tl(state.product.buyer_target_price)}")
+    if state.player_role == PlayerRole.SELLER:
+        print(f"Taban Fiyat: {_format_tl(state.product.seller_min_price)}")
+    else:
+        print(f"Hedef Fiyat: {_format_tl(state.product.buyer_target_price)}")
     print(
         f"Zorluk     : {state.difficulty.display_name} | "
+        f"Alıcı: {state.selected_strategy.display_name} | "
         f"Satıcı: {state.seller_personality.display_name}"
     )
     print(f"İnceleme   : {state.inspection_status.display_name} -> {state.inspection_report}")
@@ -136,15 +144,26 @@ def run_cli(
                 break
             _print_turn(turn, state)
     else:
-        menu_items = [
-            ("0", "Müdahale olmadan sonraki turu oynat", None),
-            ("1", PlayerIntervention.MORE_AGGRESSIVE.display_name, PlayerIntervention.MORE_AGGRESSIVE),
-            ("2", PlayerIntervention.BE_PATIENT.display_name, PlayerIntervention.BE_PATIENT),
-            ("3", PlayerIntervention.PERSUADE_SELLER.display_name, PlayerIntervention.PERSUADE_SELLER),
-            ("4", PlayerIntervention.INSPECT_DETAILED.display_name, PlayerIntervention.INSPECT_DETAILED),
-            ("5", PlayerIntervention.ACCEPT_CURRENT.display_name, PlayerIntervention.ACCEPT_CURRENT),
-            ("6", PlayerIntervention.WALK_AWAY.display_name, PlayerIntervention.WALK_AWAY),
-        ]
+        if state.player_role == PlayerRole.SELLER:
+            menu_items = [
+                ("0", "Müdahale olmadan sonraki turu oynat", None),
+                ("1", PlayerIntervention.SELLER_HOLD_FIRM.display_name, PlayerIntervention.SELLER_HOLD_FIRM),
+                ("2", PlayerIntervention.SELLER_OFFER_CONCESSION.display_name, PlayerIntervention.SELLER_OFFER_CONCESSION),
+                ("3", PlayerIntervention.SELLER_JUSTIFY_VALUE.display_name, PlayerIntervention.SELLER_JUSTIFY_VALUE),
+                ("4", PlayerIntervention.SELLER_DISCLOSE_DEFECT.display_name, PlayerIntervention.SELLER_DISCLOSE_DEFECT),
+                ("5", PlayerIntervention.SELLER_ACCEPT_OFFER.display_name, PlayerIntervention.SELLER_ACCEPT_OFFER),
+                ("6", PlayerIntervention.SELLER_WALK_AWAY.display_name, PlayerIntervention.SELLER_WALK_AWAY),
+            ]
+        else:
+            menu_items = [
+                ("0", "Müdahale olmadan sonraki turu oynat", None),
+                ("1", PlayerIntervention.MORE_AGGRESSIVE.display_name, PlayerIntervention.MORE_AGGRESSIVE),
+                ("2", PlayerIntervention.BE_PATIENT.display_name, PlayerIntervention.BE_PATIENT),
+                ("3", PlayerIntervention.PERSUADE_SELLER.display_name, PlayerIntervention.PERSUADE_SELLER),
+                ("4", PlayerIntervention.INSPECT_DETAILED.display_name, PlayerIntervention.INSPECT_DETAILED),
+                ("5", PlayerIntervention.ACCEPT_CURRENT.display_name, PlayerIntervention.ACCEPT_CURRENT),
+                ("6", PlayerIntervention.WALK_AWAY.display_name, PlayerIntervention.WALK_AWAY),
+            ]
         while not state.game_over:
             print("\nMüdahale Seçenekleri:")
             for key, label, _ in menu_items:
@@ -170,11 +189,18 @@ def run_cli(
             _print_turn(turn, state)
             if state.awaiting_purchase_decision:
                 price_lbl = _format_tl(state.pending_purchase_price)
-                print(
-                    f"\nKonuşma tamamlandı! Masadaki son fiyat: {price_lbl}\n"
-                    f"  [1] Ürünü Satın Al ({price_lbl})\n"
-                    "  [2] Ürünü Alma (Vazgeç)"
-                )
+                if state.player_role == PlayerRole.SELLER:
+                    print(
+                        f"\nKonuşma tamamlandı! Alıcının son teklifi: {price_lbl}\n"
+                        f"  [1] Ürünü Sat ({price_lbl})\n"
+                        "  [2] Satıştan Vazgeç"
+                    )
+                else:
+                    print(
+                        f"\nKonuşma tamamlandı! Masadaki son fiyat: {price_lbl}\n"
+                        f"  [1] Ürünü Satın Al ({price_lbl})\n"
+                        "  [2] Ürünü Alma (Vazgeç)"
+                    )
                 try:
                     final_choice = input("Son kararınız (1/2, varsayılan 1): ").strip() or "1"
                 except EOFError:
@@ -208,7 +234,14 @@ def create_gui_app(seed: Optional[int] = None):
             self._current_screen: Optional[object] = None
             self.engine: Optional[GameEngine] = None
             self._last_config: Optional[
-                tuple[str, Difficulty, InspectionType, BuyerStrategy]
+                tuple[
+                    str,
+                    Difficulty,
+                    InspectionType,
+                    BuyerStrategy,
+                    PlayerRole,
+                    Optional[SellerPersonality],
+                ]
             ] = None
             self._is_shut_down = False
 
@@ -252,12 +285,16 @@ def create_gui_app(seed: Optional[int] = None):
             inspection_type: InspectionType,
             buyer_strategy: BuyerStrategy,
             seed: Optional[int] = None,
+            player_role: PlayerRole = PlayerRole.BUYER,
+            seller_personality: Optional[SellerPersonality] = None,
         ) -> None:
             self._last_config = (
                 product_id,
                 difficulty,
                 inspection_type,
                 buyer_strategy,
+                player_role,
+                seller_personality,
             )
             if seed is not None:
                 resolved_seed: Optional[int] = seed
@@ -271,9 +308,11 @@ def create_gui_app(seed: Optional[int] = None):
                 product_id=product_id,
                 difficulty=difficulty,
                 inspection_type=inspection_type,
+                seller_personality=seller_personality,
                 buyer_strategy=buyer_strategy,
                 seed=resolved_seed,
                 require_purchase_confirmation=True,
+                player_role=player_role,
             )
             game_screen = GameScreenFrame(
                 self,
@@ -298,12 +337,21 @@ def create_gui_app(seed: Optional[int] = None):
             if self._last_config is None:
                 self.show_main_menu()
                 return
-            product_id, difficulty, inspection_type, buyer_strategy = self._last_config
+            (
+                product_id,
+                difficulty,
+                inspection_type,
+                buyer_strategy,
+                player_role,
+                seller_personality,
+            ) = self._last_config
             self.start_new_game(
                 product_id=product_id,
                 difficulty=difficulty,
                 inspection_type=inspection_type,
                 buyer_strategy=buyer_strategy,
+                player_role=player_role,
+                seller_personality=seller_personality,
             )
 
         def shutdown(self) -> None:
@@ -344,6 +392,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--auto",
         action="store_true",
         help="CLI modunda insan müdahalesi olmadan otomatik simülasyon çalıştırır.",
+    )
+    parser.add_argument(
+        "--role",
+        choices=[r.value for r in PlayerRole],
+        default=PlayerRole.BUYER.value,
+        help="İnsan oyuncunun rolü (buyer/seller).",
     )
     parser.add_argument(
         "--product",
@@ -399,6 +453,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             ),
             seed=args.seed,
             auto=args.auto,
+            player_role=PlayerRole(args.role),
         )
     return run_gui(seed=args.seed)
 

@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-from models import BuyerStrategy, Difficulty, InspectionType, Product
+from models import (
+    BuyerStrategy,
+    Difficulty,
+    InspectionType,
+    PlayerRole,
+    Product,
+    SellerPersonality,
+)
 from product_data import get_product_catalog
 from ui.components import (
+    ACCENT_AMBER,
+    ACCENT_AMBER_HOVER,
     ACCENT_BLUE,
     ACCENT_BLUE_HOVER,
     ACCENT_EMERALD,
@@ -28,6 +37,36 @@ from ui.components import (
     load_image,
     make_font,
 )
+
+_ROLE_DESCRIPTIONS: dict[PlayerRole, str] = {
+    PlayerRole.BUYER: (
+        "Alıcı Rolü: Ürünü inceleyin, Alıcı Ajan'a stratejik talimatlar verin ve "
+        "en uygun fiyata satın almaya çalışın."
+    ),
+    PlayerRole.SELLER: (
+        "Satıcı Rolü: Satış fiyatınızı yönetin, rakip Alıcı Ajan'a karşı indirim veya "
+        "direnç hamleleri seçip taban fiyat üstünde en kârlı satışı gerçekleştirin."
+    ),
+}
+
+_PERSONALITY_DESCRIPTIONS: dict[Optional[SellerPersonality], str] = {
+    None: (
+        "Rastgele Kişilik: Oturum başında dört satıcı kişiliğinden biri tohum (seed) "
+        "ile otomatik seçilir."
+    ),
+    SellerPersonality.STUBBORN: (
+        "İnatçı: Alt sınırını sert biçimde korur; düşük tekliflere ve agresif baskıya direnç gösterir."
+    ),
+    SellerPersonality.HELPFUL: (
+        "Yardımsever: Saygılı iletişim ve tespit edilen kusurlara yapıcı indirimlerle karşılık verir."
+    ),
+    SellerPersonality.CUNNING: (
+        "Kurnaz: Alıcı bütçesini analiz eder; bütçe genişse fiyatı tutar, daraldığında anlaşmayı kapatır."
+    ),
+    SellerPersonality.PROFESSIONAL: (
+        "Profesyonel: Piyasa dengesine ve teknik gerekçelere göre tutarlı indirim adımları uygular."
+    ),
+}
 
 _DIFFICULTY_DESCRIPTIONS: dict[Difficulty, str] = {
     Difficulty.EASY: (
@@ -76,6 +115,10 @@ _STRATEGY_DESCRIPTIONS: dict[BuyerStrategy, str] = {
         "İkna Edici: Somut gerekçeler ve varsa kusur kanıtlarıyla satıcının güvenini artırıp "
         "ekstra indirim koparmaya odaklanır."
     ),
+    BuyerStrategy.TIT_FOR_TAT: (
+        "Kısasa Kısas (Tit-for-Tat): Açılışı yapıcı yapar; sonraki turlarda satıcının önceki "
+        "hamlesini aynalar (indirimde yapıcı, dirençte sert karşılık verir)."
+    ),
 }
 
 
@@ -85,7 +128,7 @@ class MainMenuFrame(ctk.CTkFrame):
     def __init__(
         self,
         master: Any,
-        on_start_game: Callable[[str, Difficulty, InspectionType, BuyerStrategy], None],
+        on_start_game: Callable[..., None],
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("fg_color", BG_APP)
@@ -101,10 +144,22 @@ class MainMenuFrame(ctk.CTkFrame):
         self._selected_product_id: str = (
             self._catalog[0].id if self._catalog else "smartphone_pro14"
         )
+        self._selected_role: PlayerRole = PlayerRole.BUYER
+        self._selected_personality: Optional[SellerPersonality] = None
         self._selected_difficulty: Difficulty = Difficulty.MEDIUM
         self._selected_inspection: InspectionType = InspectionType.DETAILED
         self._selected_strategy: BuyerStrategy = BuyerStrategy.BALANCED
 
+        self._role_by_label: dict[str, PlayerRole] = {
+            r.display_name: r for r in (PlayerRole.BUYER, PlayerRole.SELLER)
+        }
+        self._personality_by_label: dict[str, Optional[SellerPersonality]] = {
+            "Rastgele": None,
+            SellerPersonality.STUBBORN.display_name: SellerPersonality.STUBBORN,
+            SellerPersonality.HELPFUL.display_name: SellerPersonality.HELPFUL,
+            SellerPersonality.CUNNING.display_name: SellerPersonality.CUNNING,
+            SellerPersonality.PROFESSIONAL.display_name: SellerPersonality.PROFESSIONAL,
+        }
         self._difficulty_by_label: dict[str, Difficulty] = {
             d.display_name: d for d in (Difficulty.EASY, Difficulty.MEDIUM, Difficulty.HARD)
         }
@@ -123,6 +178,7 @@ class MainMenuFrame(ctk.CTkFrame):
                 BuyerStrategy.AGGRESSIVE,
                 BuyerStrategy.PATIENT,
                 BuyerStrategy.PERSUASIVE,
+                BuyerStrategy.TIT_FOR_TAT,
             )
         }
 
@@ -254,14 +310,62 @@ class MainMenuFrame(ctk.CTkFrame):
 
         ctk.CTkLabel(
             settings_card,
-            text="2. Pazarlık Parametreleri ve Başlangıç Stratejisi",
+            text="2. Rolünüz, Pazarlık Parametreleri ve Strateji",
             font=make_font(16, "bold"),
             text_color=TEXT_PRIMARY,
             fg_color="transparent",
             anchor="w",
         ).grid(row=0, column=0, columnspan=2, sticky="w", padx=16, pady=(14, 10))
 
-        # Sol: Zorluk Seçimi
+        # Satır 1 Sol: Oyuncu Rolü (Alıcı / Satıcı)
+        role_box = ctk.CTkFrame(
+            settings_card,
+            fg_color=BG_CARD,
+            border_color=BORDER_SUBTLE,
+            border_width=1,
+            corner_radius=12,
+        )
+        role_box.grid(row=1, column=0, sticky="nsew", padx=(16, 8), pady=(0, 12))
+        role_box.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            role_box,
+            text="Rolünüz (Alıcı / Satıcı)",
+            font=make_font(13, "bold"),
+            text_color=ACCENT_AMBER,
+            fg_color="transparent",
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
+
+        self._role_seg = ctk.CTkSegmentedButton(
+            role_box,
+            values=list(self._role_by_label.keys()),
+            command=self._on_role_changed,
+            font=make_font(12, "bold"),
+            fg_color=BG_SURFACE,
+            selected_color=ACCENT_AMBER,
+            selected_hover_color=ACCENT_AMBER_HOVER,
+            unselected_color=BG_CARD_ALT,
+            unselected_hover_color=BORDER_ACCENT,
+            text_color=TEXT_PRIMARY,
+            height=34,
+        )
+        self._role_seg.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self._role_seg.set(self._selected_role.display_name)
+
+        self._role_desc_lbl = ctk.CTkLabel(
+            role_box,
+            text=_ROLE_DESCRIPTIONS[self._selected_role],
+            font=make_font(11),
+            text_color=TEXT_MUTED,
+            fg_color="transparent",
+            anchor="w",
+            justify="left",
+            wraplength=460,
+        )
+        self._role_desc_lbl.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
+
+        # Satır 1 Sağ: Zorluk Seçimi
         diff_box = ctk.CTkFrame(
             settings_card,
             fg_color=BG_CARD,
@@ -269,7 +373,7 @@ class MainMenuFrame(ctk.CTkFrame):
             border_width=1,
             corner_radius=12,
         )
-        diff_box.grid(row=1, column=0, sticky="nsew", padx=(16, 8), pady=(0, 12))
+        diff_box.grid(row=1, column=1, sticky="nsew", padx=(8, 16), pady=(0, 12))
         diff_box.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -309,7 +413,7 @@ class MainMenuFrame(ctk.CTkFrame):
         )
         self._difficulty_desc_lbl.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
 
-        # Sağ: Başlangıç Alıcı Stratejisi
+        # Satır 2 (Tam Genişlik): Alıcı Stratejisi (Kısasa Kısas dahil)
         strat_box = ctk.CTkFrame(
             settings_card,
             fg_color=BG_CARD,
@@ -317,17 +421,18 @@ class MainMenuFrame(ctk.CTkFrame):
             border_width=1,
             corner_radius=12,
         )
-        strat_box.grid(row=1, column=1, sticky="nsew", padx=(8, 16), pady=(0, 12))
+        strat_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 12))
         strat_box.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(
+        self._strategy_title_lbl = ctk.CTkLabel(
             strat_box,
             text="Başlangıç Alıcı Stratejisi",
             font=make_font(13, "bold"),
             text_color=ACCENT_PURPLE,
             fg_color="transparent",
             anchor="w",
-        ).grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
+        )
+        self._strategy_title_lbl.grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
 
         self._strategy_seg = ctk.CTkSegmentedButton(
             strat_box,
@@ -353,11 +458,60 @@ class MainMenuFrame(ctk.CTkFrame):
             fg_color="transparent",
             anchor="w",
             justify="left",
-            wraplength=460,
+            wraplength=920,
         )
         self._strategy_desc_lbl.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
 
-        # Tam Genişlik: Başlangıç Ürün İncelemesi
+        # Satır 3 (Tam Genişlik): Satıcı Kişiliği
+        pers_box = ctk.CTkFrame(
+            settings_card,
+            fg_color=BG_CARD,
+            border_color=BORDER_SUBTLE,
+            border_width=1,
+            corner_radius=12,
+        )
+        pers_box.grid(row=3, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 12))
+        pers_box.grid_columnconfigure(0, weight=1)
+
+        self._personality_title_lbl = ctk.CTkLabel(
+            pers_box,
+            text="Satıcı Ajan Kişiliği",
+            font=make_font(13, "bold"),
+            text_color=ACCENT_BLUE,
+            fg_color="transparent",
+            anchor="w",
+        )
+        self._personality_title_lbl.grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
+
+        self._personality_seg = ctk.CTkSegmentedButton(
+            pers_box,
+            values=list(self._personality_by_label.keys()),
+            command=self._on_personality_changed,
+            font=make_font(12, "bold"),
+            fg_color=BG_SURFACE,
+            selected_color=ACCENT_BLUE,
+            selected_hover_color=ACCENT_BLUE_HOVER,
+            unselected_color=BG_CARD_ALT,
+            unselected_hover_color=BORDER_ACCENT,
+            text_color=TEXT_PRIMARY,
+            height=34,
+        )
+        self._personality_seg.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self._personality_seg.set("Rastgele")
+
+        self._personality_desc_lbl = ctk.CTkLabel(
+            pers_box,
+            text=_PERSONALITY_DESCRIPTIONS[self._selected_personality],
+            font=make_font(11),
+            text_color=TEXT_MUTED,
+            fg_color="transparent",
+            anchor="w",
+            justify="left",
+            wraplength=920,
+        )
+        self._personality_desc_lbl.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
+
+        # Satır 4 (Tam Genişlik): Başlangıç Ürün İncelemesi
         insp_box = ctk.CTkFrame(
             settings_card,
             fg_color=BG_CARD,
@@ -365,7 +519,7 @@ class MainMenuFrame(ctk.CTkFrame):
             border_width=1,
             corner_radius=12,
         )
-        insp_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 16))
+        insp_box.grid(row=4, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 16))
         insp_box.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -448,6 +602,26 @@ class MainMenuFrame(ctk.CTkFrame):
             card.set_selected(pid == product_id)
         self._sync_selection_summary()
 
+    def _on_role_changed(self, label: str) -> None:
+        selected = self._role_by_label.get(label)
+        if selected is not None:
+            self._selected_role = selected
+            self._role_desc_lbl.configure(text=_ROLE_DESCRIPTIONS[selected])
+            if selected == PlayerRole.SELLER:
+                self._strategy_title_lbl.configure(text="Rakip Alıcı Ajan Stratejisi")
+                self._personality_title_lbl.configure(text="Satıcı Kişiliğiniz (Sizin Profiliniz)")
+            else:
+                self._strategy_title_lbl.configure(text="Başlangıç Alıcı Stratejisi")
+                self._personality_title_lbl.configure(text="Satıcı Ajan Kişiliği")
+            self._sync_selection_summary()
+
+    def _on_personality_changed(self, label: str) -> None:
+        if label in self._personality_by_label:
+            selected = self._personality_by_label[label]
+            self._selected_personality = selected
+            self._personality_desc_lbl.configure(text=_PERSONALITY_DESCRIPTIONS[selected])
+            self._sync_selection_summary()
+
     def _on_difficulty_changed(self, label: str) -> None:
         selected = self._difficulty_by_label.get(label)
         if selected is not None:
@@ -475,11 +649,18 @@ class MainMenuFrame(ctk.CTkFrame):
         price_info = (
             f" ({format_tl(product.initial_price)})" if product is not None else ""
         )
+        pers_label = (
+            self._selected_personality.display_name
+            if self._selected_personality is not None
+            else "Rastgele"
+        )
         self._summary_label.configure(
             text=(
-                f"Seçim: {prod_name}{price_info}  •  "
+                f"Rol: {self._selected_role.display_name}  •  "
+                f"{prod_name}{price_info}  •  "
                 f"Zorluk: {self._selected_difficulty.display_name}  •  "
-                f"Strateji: {self._selected_strategy.display_name}  •  "
+                f"Alıcı: {self._selected_strategy.display_name}  •  "
+                f"Satıcı: {pers_label}  •  "
                 f"İnceleme: {self._selected_inspection.display_name}"
             )
         )
@@ -490,6 +671,8 @@ class MainMenuFrame(ctk.CTkFrame):
             self._selected_difficulty,
             self._selected_inspection,
             self._selected_strategy,
+            player_role=self._selected_role,
+            seller_personality=self._selected_personality,
         )
 
     def cleanup(self) -> None:

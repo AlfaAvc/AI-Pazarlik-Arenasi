@@ -42,6 +42,7 @@ class BuyerStrategy(str, Enum):
     BALANCED = "balanced"
     PATIENT = "patient"
     PERSUASIVE = "persuasive"
+    TIT_FOR_TAT = "tit_for_tat"
     WALK_AWAY = "walk_away"
 
     @property
@@ -51,6 +52,7 @@ class BuyerStrategy(str, Enum):
             BuyerStrategy.BALANCED: "Dengeli",
             BuyerStrategy.PATIENT: "Sabırlı",
             BuyerStrategy.PERSUASIVE: "İkna Edici",
+            BuyerStrategy.TIT_FOR_TAT: "Kısasa Kısas",
             BuyerStrategy.WALK_AWAY: "Pazarlıktan Çekil",
         }[self]
 
@@ -68,6 +70,18 @@ class SellerPersonality(str, Enum):
             SellerPersonality.HELPFUL: "Yardımsever",
             SellerPersonality.CUNNING: "Kurnaz",
             SellerPersonality.PROFESSIONAL: "Profesyonel",
+        }[self]
+
+
+class PlayerRole(str, Enum):
+    BUYER = "buyer"
+    SELLER = "seller"
+
+    @property
+    def display_name(self) -> str:
+        return {
+            PlayerRole.BUYER: "Alıcı",
+            PlayerRole.SELLER: "Satıcı",
         }[self]
 
 
@@ -126,6 +140,12 @@ class PlayerIntervention(str, Enum):
     INSPECT_DETAILED = "inspect_detailed"
     ACCEPT_CURRENT = "accept_current"
     WALK_AWAY = "walk_away"
+    SELLER_HOLD_FIRM = "seller_hold_firm"
+    SELLER_OFFER_CONCESSION = "seller_offer_concession"
+    SELLER_JUSTIFY_VALUE = "seller_justify_value"
+    SELLER_DISCLOSE_DEFECT = "seller_disclose_defect"
+    SELLER_ACCEPT_OFFER = "seller_accept_offer"
+    SELLER_WALK_AWAY = "seller_walk_away"
 
     @property
     def display_name(self) -> str:
@@ -136,6 +156,12 @@ class PlayerIntervention(str, Enum):
             PlayerIntervention.INSPECT_DETAILED: "Ürünü Detaylı İncele",
             PlayerIntervention.ACCEPT_CURRENT: "Mevcut Teklifi Kabul Et",
             PlayerIntervention.WALK_AWAY: "Pazarlıktan Çekil",
+            PlayerIntervention.SELLER_HOLD_FIRM: "Fiyatı Sert Koru",
+            PlayerIntervention.SELLER_OFFER_CONCESSION: "Makul İndirim Yap",
+            PlayerIntervention.SELLER_JUSTIFY_VALUE: "Ürünün Değerini Savun",
+            PlayerIntervention.SELLER_DISCLOSE_DEFECT: "Kusuru Şeffaf Paylaş",
+            PlayerIntervention.SELLER_ACCEPT_OFFER: "Alıcı Teklifini Kabul Et",
+            PlayerIntervention.SELLER_WALK_AWAY: "Satıştan Vazgeç",
         }[self]
 
 
@@ -359,6 +385,9 @@ class BuyerObservation:
     consecutive_rejections: int
     inspection_status: InspectionType
     seed: Optional[int] = None
+    last_seller_action: Optional[AgentAction] = None
+    last_seller_concession: int = 0
+    last_seller_concession_ratio: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -382,6 +411,7 @@ class SellerObservation:
     consecutive_rejections: int
     persuasion_active: bool = False
     seed: Optional[int] = None
+    seller_intervention: Optional[PlayerIntervention] = None
 
 
 @dataclass(frozen=True)
@@ -462,3 +492,6 @@ class GameState:
     analysis: Optional[GameAnalysis] = None
     awaiting_purchase_decision: bool = False
     pending_purchase_price: Optional[int] = None
+    player_role: PlayerRole = PlayerRole.BUYER
+    last_seller_action: Optional[AgentAction] = None
+    last_seller_concession: int = 0
