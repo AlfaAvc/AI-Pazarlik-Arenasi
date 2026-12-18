@@ -1,6 +1,6 @@
 # AI Pazarlık Arenası — Multi-Agent Negotiation Simulation
 
-**AI Pazarlık Arenası**, iki bağımsız kural-tabanlı yapay zekâ ajanının (**Buyer Agent** ve **Seller Agent**) ikinci el elektronik ürünler üzerinde gerçek zamanlı pazarlık yaptığı, insan oyuncunun ise stratejik müdahaleler ve ürün inceleme kararlarıyla süreci yönlendirdiği modüler bir Python masaüstü simülasyonudur.
+**AI Pazarlık Arenası**, iki bağımsız kural-tabanlı yapay zekâ ajanının (**Buyer Agent** ve **Seller Agent**) ikinci el elektronik ürünler üzerinde gerçek zamanlı pazarlık yaptığı; insan oyuncunun ise **Alıcı** veya **Satıcı** rolünü seçerek stratejik müdahaleler, ürün inceleme ve nihai alım/satım kararlarıyla süreci yönlendirdiği modüler bir Python masaüstü simülasyonudur.
 
 > **Tamamen Çevrimdışı / Sıfır LLM API Bağımlılığı:** Uygulama hiçbir harici LLM API anahtarı, ücretli yapay zekâ servisi veya internet bağlantısı gerektirmez. Tüm ajan kararları, gerekçeleri, puanlama kuralları ve oyun sonu analizleri deterministik/seed destekli kural tabanlı Python motoru ile yerel olarak çalışır.
 
@@ -9,15 +9,19 @@
 ## Temel Özellikler
 
 - **Gerçek Çoklu Ajan (Multi-Agent) Karar Mekanizması**
-  - **Buyer Agent (`buyer_agent.py`):** Bütçe sınırını aşmadan mevcut fiyat, hedef fiyat, kusur indirimi, sabır, satıcı güveni, tur sayısı ve insan müdahalesini analiz ederek yapılandırılmış karar (`agent`, `action`, `price`, `strategy`, `reason`) üretir.
-  - **Seller Agent (`seller_agent.py`):** Taban satış fiyatının (`seller_min_price`) altına asla inmeden 4 farklı satıcı kişiliğine (**İnatçı**, **Yardımsever**, **Kurnaz**, **Profesyonel**) ve zorluk profiline göre karşı teklif veya kabul/ret kararı üretir.
+  - **Buyer Agent (`buyer_agent.py`):** Bütçe sınırını aşmadan mevcut fiyat, hedef fiyat, kusur indirimi, sabır, satıcı güveni, tur sayısı ve insan müdahalesini analiz ederek yapılandırılmış karar (`agent`, `action`, `price`, `strategy`, `reason`) üretir; **Kısasa Kısas (`Tit-for-Tat`)** stratejisiyle satıcının bir önceki turdaki tavrını ve indirimini doğrudan aynalar.
+  - **Seller Agent (`seller_agent.py`):** Taban satış fiyatının (`seller_min_price`) altına asla inmeden 4 farklı satıcı kişiliğine (**İnatçı**, **Yardımsever**, **Kurnaz**, **Profesyonel**), zorluk profiline ve oyuncu Satıcı rolünü seçtiyse gelen satıcı müdahalelerine göre karşı teklif veya kabul/ret kararı üretir.
 - **4 İkinci El Elektronik Ürün & Sabit Gizli Kusur Sistemi (`product_data.py`)**
   - Akıllı Telefon (`ProPhone 14 Pro 256GB`), Dizüstü Bilgisayar (`UltraBook X15 RTX 4060`), Kablosuz Kulaklık (`AirSound Studio ANC Pro`) ve Oyun Konsolu (`PlayStation 5 Slim 1TB`).
   - Oyun başında seed destekli olarak sabitlenen gerçek kusur (düşük pil sağlığı, ekranda mikro çizik, kamera OIS arızası, şarj soketi gevşekliği vb.) veya tamamen kusursuz ürün durumu.
   - 3 İnceleme Seçeneği: **Detaylı İnceleme** (%100 kesin tespit), **Hızlı İnceleme** (önem derecesine göre olasılıklı tespit/ipucu), **İncelemesiz Devam**.
-- **5 Alıcı Stratejisi & 6 İnsan Oyuncu Müdahalesi**
-  - Stratejiler: *Agresif*, *Dengeli*, *Sabırlı*, *İkna Edici*, *Pazarlıktan Çekil*.
-  - Müdahaleler: *Daha Agresif Pazarlık Yap*, *Sabırlı Ol*, *Satıcıyı İkna Etmeye Çalış*, *Ürünü Detaylı İncele*, *Mevcut Teklifi Kabul Et*, *Pazarlıktan Çekil*.
+- **Alıcı / Satıcı Rol Seçimi, Stratejiler ve Rol Bazlı Müdahaleler**
+  - **Oyuncu Rolleri (`models.PlayerRole`):** Oyun başında **Alıcı** veya **Satıcı** rolü seçilebilir; Satıcı seçildiğinde karşıdaki yapay zekâ Alıcı Ajan için başlangıç stratejisi (ör. *Kısasa Kısas*) ve satıcı kişiliği belirlenir.
+  - **Alıcı Stratejileri:** *Agresif*, *Dengeli*, *Sabırlı*, *İkna Edici*, *Kısasa Kısas (Tit-for-Tat)* ve *Pazarlıktan Çekil*.
+  - **Alıcı Rolü Müdahaleleri (6 adet):** *Daha Agresif Pazarlık Yap*, *Sabırlı Ol*, *Satıcıyı İkna Etmeye Çalış*, *Ürünü Detaylı İncele*, *Mevcut Teklifi Kabul Et*, *Pazarlıktan Çekil*.
+  - **Satıcı Rolü Müdahaleleri (6 adet):** *Fiyatta Diret*, *İndirim Teklif Et*, *Ürün Değerini Savun*, *Kusuru Şeffafça Paylaş*, *Alıcı Teklifini Kabul Et*, *Satıştan Çekil*.
+- **Konuşma Sonu Nihai Karar Adımı (`resolve_purchase_decision`)**
+  - Taraflar fiyat üzerinde anlaştığında veya 10. tur sonunda geçerli bir teklif masadayken oyun otomatik kapanmaz; oyuncuya son söz olarak **Ürünü Al / Ürünü Alma** (Alıcı rolünde) ya da **Ürünü Sat / Satıştan Vazgeç** (Satıcı rolünde) kararı sunulur.
 - **Olay Tabanlı & Tekrar Korumalı Puanlama (`scoring.py`)**
   - Başlangıç değerleri: **Alıcı Sabrı = 100**, **Satıcı Güveni = 50**, **Maksimum Tur = 10**.
   - Tüm değerler `0–100` aralığında tutulur. Normal tur geçişi satıcı güvenini otomatik artırmaz; güven yalnızca makul/düşük teklif, saygılı ikna, agresif baskı gibi somut olaylarla ve idempotent (tekrar korumalı) biçimde güncellenir.
@@ -36,7 +40,7 @@
   - Satıcı indirim esnekliği, güven kazanım/kayıp çarpanları, ikna bonusu ve alıcı sabır düşüş hızını doğrudan etkiler.
 - **Canlı Fiyat Seyri Grafiği & Oyun Sonu Koçluk Analizi**
   - `price_graph.py`: Başlangıç fiyatı, alıcı teklifleri, satıcı karşı teklifleri ve final anlaşma fiyatını X ekseni (Pazarlık Turu) / Y ekseni (TL) üzerinde canlı gösterir (Matplotlib OO `Figure` + `FigureCanvasTkAgg`, ayrıca Tkinter `Canvas` yedek çizicisi).
-  - `analysis_engine.py` & `achievements.py`: Tasarruf tutarı/yüzdesi, kalan bütçe, performans puanı (0–100), istatistik temelli unvan (**Negotiation Master**, **Smart Buyer**, **Budget Protector**, **Patient Trader**, **Risky Shopper**, **Poor Negotiator**), başarımlar ve *En İyi Karar / En Büyük Hata / Strateji Önerisi* raporları.
+  - `analysis_engine.py`, `achievements.py` & `result_screen.py`: Tasarruf tutarı/yüzdesi, kalan bütçe, Satıcı rolü için **Satış Fiyatı / Satıcı Taban Fiyatı / Taban Üstü Kâr**, performans puanı (0–100), istatistik temelli unvan (**Negotiation Master**, **Smart Buyer**, **Budget Protector**, **Patient Trader**, **Risky Shopper**, **Poor Negotiator**), başarımlar ve *En İyi Karar / En Büyük Hata / Strateji Önerisi* raporları.
 - **Modern Karanlık CustomTkinter Arayüzü (`ui/`) & Konsol Modu (`--cli`)**
   - Lacivert/siyah arka plan, mavi/mor vurgu renkleri, kart tabanlı düzen, bloklamayan `after()` tur akışı ve özel ikon/logo görselleri (`assets/images/`).
 
@@ -59,8 +63,8 @@ Katman 0 (Yaprak Model) : models.py (yalnızca Python stdlib)
 AI_PAZARLIK_ARENASI/
 ├── main.py                  # Masaüstü GUI (NegotiationArenaApp) ve --cli simülasyon girişi
 ├── models.py                # Ortak enumlar, veri sınıfları, gözlem snapshotları ve GameState
-├── buyer_agent.py           # 5 stratejili ve bütçe korumalı Alıcı Ajan
-├── seller_agent.py          # 4 kişilikli ve taban fiyat korumalı Satıcı Ajan
+├── buyer_agent.py           # Kısasa Kısas dahil 6 stratejili ve bütçe korumalı Alıcı Ajan
+├── seller_agent.py          # 4 kişilikli, taban fiyat korumalı ve müdahale destekli Satıcı Ajan
 ├── dialogue_templates.py    # Parametrik Türkçe diyalog ve gerekçe şablonları
 ├── product_data.py          # 4 kategori ürün kataloğu ve seed destekli kusur ataması
 ├── scoring.py               # Olay tabanlı, idempotent 0-100 sabır/güven puanlama motoru
@@ -77,9 +81,9 @@ AI_PAZARLIK_ARENASI/
 ├── ui/
 │   ├── __init__.py
 │   ├── components.py        # Karanlık tema sabitleri, CTk bileşenleri ve uyumluluk katmanı
-│   ├── main_menu.py         # Ana menü (ürün, zorluk, inceleme ve strateji seçimi)
-│   ├── game_screen.py       # Canlı pazarlık arenası, sohbet, göstergeler, grafik ve müdahale butonları
-│   └── result_screen.py     # Sonuç özeti, unvan, başarımlar, koçluk analizi ve final grafik
+│   ├── main_menu.py         # Ana menü (rol, ürün, zorluk, inceleme, strateji ve kişilik seçimi)
+│   ├── game_screen.py       # Canlı pazarlık arenası, rol bazlı müdahale butonları ve son karar barı
+│   └── result_screen.py     # Sonuç özeti, rol metrikleri, unvan, başarımlar, koçluk ve final grafik
 ├── assets/
 │   └── images/              # Uygulama logosu ve ürün kategori ikonları (.png)
 └── tests/
@@ -139,12 +143,22 @@ Etkileşimli (her turda insan müdahalesi seçmeli) konsol modu:
 python3 main.py --cli
 ```
 
-Tam otomatik konsol simülasyonu (ürün, zorluk, inceleme ve seed belirterek):
+Tam otomatik konsol simülasyonu (Alıcı veya Satıcı rolü, strateji, satıcı kişiliği ve seed belirterek):
 ```bash
+# Alıcı rolü (varsayılan)
 python3 main.py --cli --auto --product smartphone_pro14 --difficulty medium --inspection detailed --seed 42
+
+# Satıcı rolü + Kısasa Kısas (Tit-for-Tat) Alıcı Ajan
+python3 main.py --cli --auto --role seller --strategy tit_for_tat --personality professional --seed 42
 ```
 
-Kullanılabilir ürün kimlikleri: `smartphone_pro14`, `laptop_ultrabook`, `headphones_anc`, `console_ps5`.
+Desteklenen CLI parametreleri:
+- `--role`: `buyer`, `seller`
+- `--product`: `smartphone_pro14`, `laptop_ultrabook`, `headphones_anc`, `console_ps5`
+- `--difficulty`: `easy`, `medium`, `hard`
+- `--inspection`: `none`, `quick`, `detailed`
+- `--strategy`: `aggressive`, `balanced`, `patient`, `persuasive`, `tit_for_tat`
+- `--personality`: `stubborn`, `helpful`, `cunning`, `professional`
 
 ---
 
